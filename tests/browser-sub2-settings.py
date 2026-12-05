@@ -73,7 +73,7 @@ def main():
                 page.locator('.top-nav [data-format="protocol-login"]').click()
                 page.get_by_role('radio', name='自定义代理池', exact=True).check()
                 page.locator('#login-proxy-pool').fill('custom.example:3000:fixture:password')
-                page.get_by_role('radio', name='直连', exact=True).check()
+                page.get_by_role('radio', name='默认出口', exact=True).check()
                 page.locator('#login-accounts').fill('fixture@example.com----FixturePassword!----JBSWY3DPEHPK3PXP')
                 page.locator('#start-protocol-login').click()
                 expect(page.locator('#export-login-personal')).to_be_enabled()
