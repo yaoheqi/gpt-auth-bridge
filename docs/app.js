@@ -45,6 +45,8 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     browserAccounts: [],
     linkedAccountKeys: [],
     browserSettings: {},
+    sub2Profiles: [],
+    activeSub2Profile: 0,
     cpaSettings: {},
     pushRetry: null,
     pushResults: [],
@@ -163,7 +165,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
   function settingsOnlyWorkspace() {
     const retained = createWorkspaceState();
     for (const key of ['format', 'cpaSettings', 'loginProxyMode', 'loginProxyLocalPort', 'loginProxyPool', 'monitorEnabled',
-      'loginSub2Loaded', 'loginSub2KeyConfigured', 'loginSub2SelectedGroupIds', 'loginSub2AvailableGroups', 'loginSub2AvailableProxies', 'loginSub2ProxyId']) {
+      'sub2Profiles', 'activeSub2Profile', 'loginSub2Loaded', 'loginSub2KeyConfigured', 'loginSub2SelectedGroupIds', 'loginSub2AvailableGroups', 'loginSub2AvailableProxies', 'loginSub2ProxyId']) {
       retained[key] = structuredClone(state[key]);
     }
     retained.browserSettings = Object.fromEntries(['protocolSettings', 'sub2apiSettings']
@@ -2831,6 +2833,9 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
   }
 
   function requirePushOperationSettings(operation, settings, target) {
+    if (target === 'sub2api' && (operation.sub2Profile ?? 0) !== state.activeSub2Profile) {
+      throw new Error('请切换回该推送记录使用的 Sub2API 配置');
+    }
     if (operation.target !== target || operation.baseUrl !== settings.baseUrl
       || JSON.stringify(operation.groupIds) !== JSON.stringify(settings.groupIds)
       || String(operation.proxyId || '') !== String(settings.proxyId || '')) {
@@ -2891,6 +2896,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     let operation;
     let items = [];
     let submitted = false;
+    const sub2Profile = state.activeSub2Profile;
     try {
       const settings = pushSettings(target);
       pushBusy = true;
@@ -2925,6 +2931,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
         }
         operation = {
           operationId: crypto.randomUUID(), target, baseUrl: settings.baseUrl,
+          ...(target === 'sub2api' ? { sub2Profile } : {}),
           groupIds: settings.groupIds, proxyId: settings.proxyId || '', upsert,
           startedAt: Date.now(), updatedAt: Date.now(),
           items: accounts.map((account, index) => ({ itemId: String(index), account: structuredClone(account),
@@ -3307,24 +3314,48 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
 
   function fillLoginSub2Config(settings = {}) {
     elements.loginSub2BaseUrl.value = settings.baseUrl || "";
-    elements.loginSub2AdminKey.value = state.browserSettings.sub2apiSettings?.adminApiKey || "";
+    elements.loginSub2AdminKey.value = settings.adminApiKey || "";
     state.loginSub2KeyConfigured = Boolean(elements.loginSub2AdminKey.value) || settings.keyConfigured === true;
     state.loginSub2SelectedGroupIds = (settings.groupIds || []).map(Number).filter(Number.isFinite);
-    setSub2apiAccountConfig(settings);
+    setSub2apiAccountConfig(state.browserSettings.sub2apiSettings);
     elements.loginSub2UseProxy.checked = settings.useProxy === true || settings.proxyEnabled === true;
     state.loginSub2ProxyId = String(settings.proxyId ?? settings.proxy_id ?? '');
     renderLoginSub2Proxies();
     renderLoginSub2Groups();
   }
 
+  const sub2ProfileSelect = document.querySelector('#login-sub2-profile');
+  let sub2ConnectionRevision = 0;
+
+  function showSub2Profile(index) {
+    sub2ConnectionRevision++;
+    elements.loadLoginSub2Groups.disabled = false;
+    elements.loginSub2AdminKey.type = 'password';
+    elements.toggleLoginSub2Key.textContent = '显示';
+    const profile = state.sub2Profiles[index];
+    const settings = index === state.activeSub2Profile ? state.browserSettings.sub2apiSettings : profile?.settings;
+    state.loginSub2AvailableGroups = profile?.groups || [];
+    state.loginSub2AvailableProxies = profile?.proxies || [];
+    fillLoginSub2Config(settings);
+  }
+
   async function loadLoginSub2Config() {
-    fillLoginSub2Config(state.browserSettings.sub2apiSettings || {});
+    const settings = state.browserSettings.sub2apiSettings || {};
+    if (!state.sub2Profiles.length && settings.baseUrl) {
+      state.sub2Profiles.push({ settings: { ...settings }, groups: state.loginSub2AvailableGroups, proxies: state.loginSub2AvailableProxies });
+    }
+    sub2ProfileSelect.innerHTML = state.sub2Profiles.map((profile, index) =>
+      `<option value="${index}">配置 ${index + 1} · ${escapeHtml(profile.settings.baseUrl || '未设置地址')}${index === state.activeSub2Profile ? '（当前）' : ''}</option>`
+    ).join('') + `<option value="${state.sub2Profiles.length}">＋ 新增配置</option>`;
+    sub2ProfileSelect.value = String(state.activeSub2Profile);
+    showSub2Profile(state.activeSub2Profile);
     state.loginSub2Loaded = true;
     setStatus(elements.loginSub2Status, state.loginSub2KeyConfigured ? '已读取此浏览器的加密配置。' : '请填写地址、Admin Key 并读取分组。');
   }
 
   async function loadLoginSub2Groups({ silent = false } = {}) {
     const isCurrent = workspaceTaskIsCurrent();
+    const revision = sub2ConnectionRevision;
     const baseUrl = elements.loginSub2BaseUrl.value.trim();
     const adminApiKey = elements.loginSub2AdminKey.value.trim();
     if (!baseUrl || (!adminApiKey && !state.loginSub2KeyConfigured)) {
@@ -3335,15 +3366,19 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     try {
       const data = await remotePushRequest("sub2api/groups", { settings: { baseUrl, adminApiKey } });
       requireCurrentWorkspace(isCurrent);
+      if (revision !== sub2ConnectionRevision) return;
       renderLoginSub2Groups(data.groups || []);
       setStatus(elements.loginSub2Status, `已读取 ${data.groups?.length || 0} 个分组。`, "ok");
+    } catch (error) {
+      if (revision === sub2ConnectionRevision) throw error;
     } finally {
-      if (isCurrent()) elements.loadLoginSub2Groups.disabled = false;
+      if (isCurrent() && revision === sub2ConnectionRevision) elements.loadLoginSub2Groups.disabled = false;
     }
   }
 
   async function loadLoginSub2Proxies({ silent = false } = {}) {
     const isCurrent = workspaceTaskIsCurrent();
+    const revision = sub2ConnectionRevision;
     const baseUrl = elements.loginSub2BaseUrl.value.trim();
     const adminApiKey = elements.loginSub2AdminKey.value.trim();
     if (!baseUrl || (!adminApiKey && !state.loginSub2KeyConfigured)) {
@@ -3353,10 +3388,11 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     try {
       const data = await remotePushRequest("sub2api/proxies", { settings: { baseUrl, adminApiKey } });
       requireCurrentWorkspace(isCurrent);
+      if (revision !== sub2ConnectionRevision) return;
       renderLoginSub2Proxies(data.proxies || []);
     } catch (error) {
+      if (!isCurrent() || revision !== sub2ConnectionRevision) return;
       if (!silent) throw error;
-      renderLoginSub2Proxies([]);
     }
   }
 
@@ -3365,8 +3401,12 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     elements.saveLoginSub2Config.disabled = true;
     try {
       const settings = loginSub2ConfigPayload();
+      const index = Number(sub2ProfileSelect.value);
       const hasConnection = Boolean(settings.baseUrl || settings.adminApiKey || settings.groupIds.length || settings.useProxy || settings.proxyId);
-      if (hasConnection) {
+      if (!hasConnection && state.sub2Profiles.length && !state.sub2Profiles[index]) {
+        throw new Error('新增配置需要填写服务地址、Admin Key 并选择推送分组');
+      }
+      if (hasConnection || state.sub2Profiles[index]) {
         settings.baseUrl = normalizePushAddress(settings.baseUrl, 'sub2api');
         if (!settings.adminApiKey || !settings.groupIds.length) throw new Error('请填写 Admin Key 并选择至少一个推送分组');
         if (settings.useProxy && !settings.proxyId) throw new Error('请选择要使用的 Sub2API 代理');
@@ -3375,8 +3415,14 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
         if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(`${name}必须是 1–${max} 的整数`);
       }
       state.browserSettings.sub2apiSettings = settings;
+      if (hasConnection) {
+        const { baseUrl, adminApiKey, groupIds, useProxy, proxyId } = settings;
+        state.sub2Profiles[index] = { settings: { baseUrl, adminApiKey, groupIds, useProxy, proxyId },
+          groups: state.loginSub2AvailableGroups, proxies: state.loginSub2AvailableProxies };
+        state.activeSub2Profile = index;
+      }
       state.loginSub2ProxyId = settings.proxyId;
-      fillLoginSub2Config(settings);
+      await loadLoginSub2Config();
       updateOutput();
       await persistBrowserWorkspace(true, true);
       requireCurrentWorkspace(isCurrent);
@@ -4533,6 +4579,9 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     event.currentTarget.textContent = reveal ? '隐藏' : '显示';
   });
   for (const input of [elements.loginSub2BaseUrl, elements.loginSub2AdminKey]) input.addEventListener('input', () => {
+    sub2ConnectionRevision++;
+    elements.loadLoginSub2Groups.disabled = false;
+    state.loginSub2ProxyId = '';
     state.loginSub2SelectedGroupIds = [];
     state.loginSub2AvailableGroups = [];
     state.loginSub2AvailableProxies = [];
@@ -4540,6 +4589,12 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     renderLoginSub2Groups();
     renderLoginSub2Proxies();
   });
+  sub2ProfileSelect.addEventListener('change', () => {
+    showSub2Profile(Number(sub2ProfileSelect.value));
+    setStatus(elements.loginSub2Status, '保存配置后，后续推送将使用此目标。');
+    if (elements.loginSub2UseProxy.checked) void loadLoginSub2Proxies({ silent: true });
+  });
+  elements.loginSub2Proxy.addEventListener('change', () => { state.loginSub2ProxyId = elements.loginSub2Proxy.value; });
   elements.loginSub2UseProxy?.addEventListener('change', () => {
     renderLoginSub2Proxies();
     if (elements.loginSub2UseProxy.checked) void loadLoginSub2Proxies({ silent: true });

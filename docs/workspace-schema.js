@@ -7,11 +7,11 @@
     'pushRetry', 'pushResults', 'pushOperations', 'activePushOperationId', 'operationHistory',
     'loginLastAccounts', 'loginLastIds', 'loginSessionIds', 'loginPersonalIds', 'loginBusinessIds',
     'logoutResults', 'logoutLog', 'loginLastResponse', 'loginLastRtKind', 'loginRetry', 'accountActionRetries', 'loginProgress',
-    'loginSub2Loaded', 'loginSub2KeyConfigured', 'loginSub2SelectedGroupIds', 'loginSub2AvailableGroups',
+    'sub2Profiles', 'activeSub2Profile', 'loginSub2Loaded', 'loginSub2KeyConfigured', 'loginSub2SelectedGroupIds', 'loginSub2AvailableGroups',
     'loginSub2AvailableProxies', 'loginSub2ProxyId', 'loginProxyMode', 'loginProxyLocalPort', 'loginProxyPool',
     'monitorLastCheckAt', 'monitorRetries', 'monitorEnabled', 'monitorOwner', 'monitorStopped', 'conversionAt',
   ];
-  const ARRAY_KEYS = new Set(['skipped', 'health', 'browserAccounts', 'linkedAccountKeys', 'pushResults', 'pushOperations', 'operationHistory',
+  const ARRAY_KEYS = new Set(['sub2Profiles', 'skipped', 'health', 'browserAccounts', 'linkedAccountKeys', 'pushResults', 'pushOperations', 'operationHistory',
     'loginLastAccounts', 'loginLastIds', 'loginSessionIds', 'loginPersonalIds', 'loginBusinessIds',
     'logoutResults', 'logoutLog', 'loginProgress', 'loginSub2SelectedGroupIds', 'loginSub2AvailableGroups', 'loginSub2AvailableProxies']);
   const OBJECT_KEYS = new Set(['browserSettings', 'cpaSettings', 'monitorRetries', 'monitorStopped', 'accountActionRetries']);

@@ -611,6 +611,7 @@
       <div class="push-dialog-heading"><div><h3 id="login-sub2-title">Sub2API 推送配置</h3><p>仅加密保存在当前浏览器</p></div><button type="button" class="button button-secondary" data-close-dialog="sub2-push-dialog" aria-label="关闭 Sub2API 配置">关闭</button></div>
       <div class="push-config-body">
         <div class="push-connection-fields">
+          <label>推送目标<select id="login-sub2-profile" data-private></select></label>
           <label>服务地址<input id="login-sub2-base-url" type="url" autocomplete="off" placeholder="https://sub2.example.com" /></label>
           <label>Admin Key<span class="login-sub2-secret"><input id="login-sub2-admin-key" type="password" autocomplete="off" placeholder="填写管理密钥" /><button class="button button-secondary" id="toggle-login-sub2-key" type="button">显示</button></span></label>
           <label class="push-checkbox-label"><input id="login-sub2-use-proxy" type="checkbox" /> 为推送账号指定代理</label>
@@ -631,7 +632,7 @@
           </div>
         </details>
       </div>
-      <div class="push-config-footer"><div class="status-line" id="login-sub2-status" role="status" aria-live="polite">填写连接信息并选择推送分组。</div><button class="button button-primary" id="save-login-sub2-config" type="button">保存配置</button></div>
+      <div class="push-config-footer"><div class="status-line" id="login-sub2-status" role="status" aria-live="polite">填写连接信息并选择推送分组。</div><button class="button button-primary" id="save-login-sub2-config" type="button">保存并启用</button></div>
     </dialog>
 
     <dialog class="push-config push-config-cpa" id="cpa-push-dialog" aria-labelledby="cpa-push-title">
