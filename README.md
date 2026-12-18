@@ -81,6 +81,34 @@ API 接入模式支持基础地址（例如 `https://example.com/v1`）或完整
 
 每个目标默认仅运行糖果题（沿用参考项目的摸馒头题，预期答案 21）；勾选“同时测试鹈鹕题”后增加动画题。页面调度和服务端统一使用配置文件中的 TASK_CONCURRENCY（例如配置为 10 时最多并行执行 10 题），不再固定为两题。结果区优先适配首屏高度，阶段、首字时间、耗时和输出 Token 默认收在“过程与统计”中。答案支持 Markdown 排版和原文切换。鹈鹕 HTML/SVG 在输出过程中约每 1.5 秒刷新预览，以 1024×768 画布缩放展示，点击画面即可放大；普通预览和放大窗口可同步暂停/继续 CSS 与 SMIL 动画，暂停动画不停止生成。预览保留独立沙箱来源，移除模型脚本和外部资源，仅允许应用固定的动画控制脚本通过随机 CSP nonce 运行；动画质量由用户评审。停止、超时或失败后保留已生成的部分内容，本轮结果不持久保存；显式选择 xhigh、max 或 API 的 ultra 时，单题从请求上游开始最多等待 20 分钟，其他选择为 150 秒。首字时间以收到可展示的正文为准，超时会提示当时在等待响应头、首字还是生成完成。
 
+## 换绑邮箱接口与脚本
+
+两步接口均为 `POST`，请求头为 `Content-Type: application/json`：
+
+- `/api/v2/accounts/change-email/begin`：提交 `accessToken`、新邮箱 `email`，发送验证请求。可传 `auth0_client_id`，默认使用请求示例中的客户端 ID。
+- `/api/v2/accounts/change-email/verify`：提交同一账号的 `accessToken`、同一新邮箱 `email` 和六位数字字符串 `code`（保留开头的零）。
+
+两步均可传 `accountId`（对应 `chatgpt-account-id`）、`cookie`（完整 Cookie 请求头值）、`deviceId`、`proxyUrl`（HTTP(S) / SOCKS5 代理，省略时直连）。接口无状态，不保存 Token、Cookie 或验证码，也不修改浏览器中的账号记录。成功返回 `{ "ok": true, "step": "begin", "email": "new@example.com", "status": "verification_required" }`；verify 成功时 status 为 `verified`。上游响应格式未提供，当前接受成功 HTTP 状态下的 JSON 对象或空响应，并拒绝显式失败结果；仍需实际账号联调确认上游行为。
+
+启动服务后，在已被 Git 忽略的 `credentials.change-email.json` 中填写：
+
+```json
+{
+  "accessToken": "YOUR_ACCESS_TOKEN",
+  "email": "new@example.com",
+  "accountId": "YOUR_CHATGPT_ACCOUNT_ID",
+  "cookie": "YOUR_COOKIE_HEADER",
+  "deviceId": "YOUR_DEVICE_ID"
+}
+```
+
+```sh
+npm run account:change-email -- begin --input credentials.change-email.json
+npm run account:change-email -- verify --input credentials.change-email.json --code 012345
+```
+
+脚本默认连接 `http://127.0.0.1:4173`，可用 `--base-url` 指定服务地址，`--email` 覆盖文件中的新邮箱。验证码也可放在输入文件的 `code` 字段中。两步应使用相同的凭据和代理出口。脚本不自动重试；超时或断连后应先检查实际结果。换绑成功后重新登录，并更新本地账号邮箱及凭据。
+
 ## 生成 Team 长链接
 
 顶部“协议登录”右侧的“生成Team长链接”使用左侧团队配置、右侧当前配置与地区币种表的布局。支持粘贴完整 Session JSON 或 Access Token、填写工作区名称、至少 2 个席位、月付/年付，以及优惠码或带 promoCode 参数的完整优惠链接。已有工作区 ID（留空新建）与货币设置位于展开项中；账单默认 EG / EGP，切换地区自动同步币种，也可在展开项修改货币。生成后可复制链接、手动打开，或勾选自动打开支付页面；若弹窗被拦截，使用结果区的打开按钮。

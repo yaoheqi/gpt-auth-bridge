@@ -83,6 +83,7 @@ import { hasStoredAuthCookies } from './src/services/cached-web-session.js';
 import { normalizeBusinessWorkspaceIds, extractBusinessWorkspaceIds } from './lib/business-workspace.js';
 import { registerConversionRoutes } from './src/api/routes/conversion-routes.js';
 import { registerTeamCheckoutRoutes } from './src/api/routes/team-checkout-routes.js';
+import { registerChangeEmailRoutes } from './src/api/routes/change-email-routes.js';
 import { registerSessionExportRoutes } from './src/api/routes/session-export-routes.js';
 import { registerRemotePushRoutes } from './lib/remote-push.js';
 import { createSqliteRuntime, bindSqliteRuntimeToApp } from './src/bootstrap/sqlite-runtime.js';

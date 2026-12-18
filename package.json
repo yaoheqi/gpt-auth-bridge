@@ -9,6 +9,7 @@
     "bench:runtime": "node scripts/benchmark-request-runtime.mjs",
     "check": "node scripts/check-syntax.mjs",
     "job:health": "node login-service/scripts/session-health.mjs",
+    "account:change-email": "node login-service/scripts/change-email.mjs",
     "check:runtime": "node scripts/check-runtime.mjs"
   },
   "engines": {
