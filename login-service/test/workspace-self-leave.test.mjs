@@ -65,6 +65,74 @@ test('missing AT uses password/TOTP OAuth for personal discovery and targeted wo
   assert.deepEqual(f.logins, [{ id: 'personal', preserveAuthSession: false }, { id: 'team', preserveAuthSession: true }]);
 });
 
+test('workspace queries recover from transient TLS failures without login or credential changes', async () => {
+  let attempts = 0;
+  const f = fixture({ handler: call => {
+    if (call.path.includes('/check/') && ++attempts <= 2) {
+      throw new Error('curl: (35) BoringSSL SSL_connect: Connection closed abruptly (SSL_ERROR_SYSCALL)');
+    }
+  } });
+  assert.equal((await selfLeaveWorkspaces(f.account, f.options)).left, 1);
+  assert.equal(attempts, 3);
+  assert.deepEqual(f.sleeps, [1000, 2000]);
+  assert.equal(f.logins.length, 0);
+  assert.equal(f.logs.filter(msg => msg.includes('重试')).length, 2);
+  assert.ok(f.logs.some(msg => msg.includes('工作区列表')));
+});
+
+test('persistent workspace transport errors have bounded retries and useful diagnostics', async () => {
+  const f = fixture({ handler: () => {
+    throw new Error('curl: (35) BoringSSL SSL_connect: Connection closed abruptly');
+  } });
+  await assert.rejects(selfLeaveWorkspaces(f.account, f.options), error => {
+    assert.equal(error.code, 'WORKSPACE_NETWORK_ERROR');
+    assert.match(error.message, /工作区列表.*TLS.*chatgpt\.com.*3 次/);
+    assert.match(error.message, /不能据此判断.*失效/);
+    assert.ok(error.cause);
+    return true;
+  });
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.logins.length, 0);
+  assert.equal(f.patches.length, 0);
+});
+
+test('workspace retry excludes HTTP/auth failures, certificate errors and unknown exceptions', async () => {
+  for (const failure of [
+    new Error('curl: (60) SSL peer certificate cannot be authenticated'),
+    new Error('unexpected implementation error'),
+  ]) {
+    const f = fixture({ handler: () => { throw failure; } });
+    await assert.rejects(selfLeaveWorkspaces(f.account, f.options), failure);
+    assert.equal(f.requests.length, 1);
+    assert.deepEqual(f.sleeps, []);
+  }
+  const f = fixture({ handler: () => Response.json({}, { status: 503 }) });
+  await assert.rejects(selfLeaveWorkspaces(f.account, f.options), /HTTP 503/);
+  assert.equal(f.requests.length, 1);
+  assert.deepEqual(f.sleeps, []);
+});
+
+test('cancellation during workspace retry prevents another attempt', async () => {
+  const controller = new AbortController();
+  const f = fixture({ handler: () => { throw new Error('curl: (35) SSL_connect failed'); } });
+  f.options.signal = controller.signal;
+  f.options.wait = async () => controller.abort();
+  await assert.rejects(selfLeaveWorkspaces(f.account, f.options), { name: 'AbortError' });
+  assert.equal(f.requests.length, 1);
+});
+
+test('TLS failure on self-exit never replays DELETE or clears credentials', async () => {
+  const f = fixture({ handler: call => {
+    if (call.method === 'DELETE') throw new Error('curl: (35) SSL_connect failed');
+  } });
+  const result = await selfLeaveWorkspaces(f.account, f.options);
+  assert.equal(result.unconfirmed, 1);
+  assert.equal(f.requests.filter(call => call.method === 'DELETE').length, 1);
+  assert.equal(f.logins.length, 0);
+  assert.equal(f.patches.length, 0);
+  assert.deepEqual(f.sleeps, []);
+});
+
 test('failed self-leave saves OAuth tokens and cookies before retrying in a new request', async () => {
   let failing = true;
   const f = fixture({ saved: false, handler: call => call.method === 'DELETE' && failing ? Response.json({}, { status: 429 }) : null });

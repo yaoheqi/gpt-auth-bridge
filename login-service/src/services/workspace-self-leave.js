@@ -8,6 +8,17 @@ import { sanitizeLogMessage } from '../../lib/log-sanitize.js';
 const authClaims = token => decodeJwtPayload(token)['https://api.openai.com/auth'] || {};
 const emailKey = value => String(value || '').trim().toLowerCase();
 const authenticationFailure = error => [401, 403].includes(error?.status);
+// curl errors arrive through the Python worker as sanitized messages. Keep this
+// allowlist narrow: auth/HTTP, certificate and worker-lifecycle failures are not
+// evidence that replaying a request will help.
+function transportFailureKind(error) {
+  if (error?.status || ['AbortError', 'TimeoutError'].includes(error?.name)) return '';
+  const curlCode = Number(String(error?.message || '').match(/\bcurl:\s*\((\d+)\)/i)?.[1]);
+  if (curlCode === 35) return 'TLS 握手失败';
+  if ([5, 6, 7, 28, 52, 55, 56, 92].includes(curlCode)
+    || ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(error?.code)) return '网络连接异常';
+  return '';
+}
 const validToken = token => Boolean(token && Number(decodeJwtPayload(token).exp || 0) * 1000 > Date.now() + 30_000);
 const ownEmail = token => {
   const claims = decodeJwtPayload(token);
@@ -97,12 +108,39 @@ export async function selfLeaveWorkspaces(account, { flow, signal, onLog = () =>
   const request = async (path, token, workspaceId = '', method = 'GET') => {
     signal?.throwIfAborted();
     await flow.ensureChatGptDeviceCookie();
-    const response = await flow.fetch(new URL(path, CHATGPT_BASE_URL).href, { method, redirect: 'manual', signal,
-      headers: flow.chatgptBackendHeaders(token, path.split('?')[0], {
-        referer: `${CHATGPT_BASE_URL}/admin/members`, 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty',
-        priority: 'u=1, i', ...(workspaceId ? { 'chatgpt-account-id': workspaceId } : {}),
-      }) });
-    const text = await response.text();
+    const label = method === 'DELETE' ? '退出工作区' : workspaceId ? '读取成员列表' : '获取工作区列表';
+    log(`${label}：${method} chatgpt.com${new URL(path, CHATGPT_BASE_URL).pathname}`);
+    let response, text;
+    // Retain the account's cookies, fingerprint and proxy. Never replay DELETE
+    // on transport failure: the server may already have changed membership.
+    const maxAttempts = method === 'GET' ? 3 : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      signal?.throwIfAborted();
+      try {
+        response = await flow.fetch(new URL(path, CHATGPT_BASE_URL).href, { method, redirect: 'manual', signal,
+          headers: flow.chatgptBackendHeaders(token, path.split('?')[0], {
+            referer: `${CHATGPT_BASE_URL}/admin/members`, 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty',
+            priority: 'u=1, i', ...(workspaceId ? { 'chatgpt-account-id': workspaceId } : {}),
+          }) });
+        text = await response.text();
+        break;
+      } catch (cause) {
+        signal?.throwIfAborted();
+        const kind = transportFailureKind(cause);
+        if (!kind) throw cause;
+        if (attempt === maxAttempts) {
+          throw Object.assign(new Error(
+            `${label}失败：${kind}（chatgpt.com，已尝试 ${attempt} 次）；`
+            + '请检查当前代理或直连网络，不能据此判断 Cookie 或账号失效'
+            + (method === 'DELETE' ? '；退出结果待确认，请先在 ChatGPT 核对' : ''),
+            { cause },
+          ), { code: 'WORKSPACE_NETWORK_ERROR' });
+        }
+        const delayMs = attempt * 1000;
+        log(`${label}遇到${kind}，${delayMs / 1000} 秒后重试（${attempt}/2），保留当前会话和网络出口`);
+        await wait(delayMs);
+      }
+    }
     if (!response.ok) throw Object.assign(new Error(`工作区${method === 'DELETE' ? '自踢' : '查询'} HTTP ${response.status}`), { status: response.status });
     if (!text && method === 'DELETE') return {};
     let payload;
