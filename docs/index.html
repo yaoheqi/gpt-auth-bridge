@@ -382,6 +382,11 @@
                 <div class="login-mode-options">
                   <label class="login-mode-option"><input type="radio" name="login-workspace-mode" value="session" />仅协议登录</label>
                   <label class="login-mode-option"><input type="radio" name="login-workspace-mode" value="all" checked />全部工作区 RT</label>
+                  <label class="login-mode-option"><input type="radio" name="login-workspace-mode" value="workspace" />加入指定工作区</label>
+                  <label class="login-target-workspace hidden" id="login-target-workspace-wrap" for="login-target-workspace-id">
+                    工作区 ID
+                    <input id="login-target-workspace-id" type="text" autocomplete="off" spellcheck="false" placeholder="输入 workspace ID" />
+                  </label>
                 </div>
               </fieldset>
               <p class="login-help" id="login-mode-description">直接使用 Codex OAuth 验证账号、密码和 2FA；获取个人 RT 后，复用本次登录授权全部工作区。</p>

@@ -247,6 +247,8 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     loginAccountCount: document.querySelector("#login-account-count"),
     taskConcurrencyValue: document.querySelector("#task-concurrency-value"),
     loginWorkspaceMode: document.querySelector("#login-workspace-mode"),
+    loginTargetWorkspaceWrap: document.querySelector("#login-target-workspace-wrap"),
+    loginTargetWorkspaceId: document.querySelector("#login-target-workspace-id"),
     loginProxyMode: document.querySelector("#login-proxy-mode"),
     loginProxyLocalWrap: document.querySelector("#login-proxy-local-wrap"),
     loginProxyLocalPort: document.querySelector("#login-proxy-local-port"),
@@ -2189,9 +2191,12 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
 
   const LOGIN_STAGES = ["连接 Codex", "输入账号", "验证密码", "验证 2FA", "获取首个 RT", "核对与授权工作区", "完成"];
   const SESSION_LOGIN_STAGES = ["连接 ChatGPT", "输入账号", "验证密码", "验证 2FA", "获取 Session"];
+  const TARGET_WORKSPACE_STAGES = ["连接 ChatGPT", "输入账号", "验证密码", "验证 2FA", "获取 Session", "加入并授权工作区", "完成"];
   const ACCOUNT_ACTION_STAGES = ["准备账号操作", "输入账号", "验证密码", "验证 2FA", "建立会话", "处理工作区", "完成"];
   function loginStagesForMode(mode) {
-    return mode === 'session' ? SESSION_LOGIN_STAGES : mode === 'action' ? ACCOUNT_ACTION_STAGES : LOGIN_STAGES;
+    return mode === 'session' ? SESSION_LOGIN_STAGES
+      : mode === 'workspace' ? TARGET_WORKSPACE_STAGES
+        : mode === 'action' ? ACCOUNT_ACTION_STAGES : LOGIN_STAGES;
   }
   // DOM references stay outside the persisted browser state.
   const loginProgressNodes = new Map();
@@ -2344,14 +2349,37 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
   }
 
   function getLoginWorkspaceMode() {
-    return elements.loginWorkspaceMode.querySelector('input[name="login-workspace-mode"]:checked')?.value === "session" ? "session" : "all";
+    const mode = elements.loginWorkspaceMode.querySelector('input[name="login-workspace-mode"]:checked')?.value;
+    return ['session', 'workspace'].includes(mode) ? mode : 'all';
+  }
+
+  function getTargetWorkspaceId({ required = false } = {}) {
+    const workspaceId = String(elements.loginTargetWorkspaceId?.value || '').trim();
+    if (required && !workspaceId) {
+      elements.loginTargetWorkspaceId?.focus();
+      throw new Error('请输入要加入的工作区 ID');
+    }
+    return workspaceId;
+  }
+
+  function syncTargetWorkspaceControl() {
+    const selected = getLoginWorkspaceMode() === 'workspace';
+    elements.loginTargetWorkspaceWrap?.classList.toggle('hidden', !selected);
+    if (elements.loginTargetWorkspaceId) {
+      elements.loginTargetWorkspaceId.required = selected;
+      elements.loginTargetWorkspaceId.disabled = !selected;
+    }
   }
 
   function updateLoginExportActions() {
-    document.querySelector('#login-mode-description').textContent = (getLoginWorkspaceMode() === 'session'
+    const mode = getLoginWorkspaceMode();
+    syncTargetWorkspaceControl();
+    document.querySelector('#login-mode-description').textContent = mode === 'session'
       ? '登录 ChatGPT Web 并获取 Session，完成后结束。'
-      : '直接使用 Codex OAuth 验证账号、密码和 2FA，复用本次登录获取全部可用工作区 RT。')
-      + (elements.loginRequireNonPersonal.checked ? ' 仅选择非个人工作区，未获取到时自动重新登录，最多尝试三次。' : ' 没有个人工作区时直接使用其他工作区。');
+      : mode === 'workspace'
+        ? '登录 ChatGPT Web 后，使用输入的工作区 ID 加入并授权该工作区，保存对应 Business RT。'
+        : '直接使用 Codex OAuth 验证账号、密码和 2FA，复用本次登录获取全部可用工作区 RT。'
+          + (elements.loginRequireNonPersonal.checked ? ' 仅选择非个人工作区，未获取到时自动重新登录，最多尝试三次。' : ' 没有个人工作区时直接使用其他工作区。');
     for (const [key, button, label] of [
       ['selfLeave', elements.selfLeaveWorkspaces, '自踢'],
       ['logoutAll', elements.protocolLogoutAll, '退出全部会话'],
@@ -2362,9 +2390,9 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     const retryCount = Number(state.loginRetry?.ids?.length || 0);
     elements.startProtocolLogin.textContent = retryCount
       ? `重试失败账号 (${retryCount})`
-      : (getLoginWorkspaceMode() === "session" ? "开始协议登录" : "开始获取全部 RT");
+      : mode === "session" ? "开始协议登录" : mode === 'workspace' ? '开始加入工作区' : "开始获取全部 RT";
     elements.exportLoginPersonal.disabled = state.loginPersonalIds.length === 0;
-    elements.exportLoginBusiness.disabled = state.loginBusinessIds.length === 0 || getLoginWorkspaceMode() !== "all";
+    elements.exportLoginBusiness.disabled = state.loginBusinessIds.length === 0 || mode === "session";
     updatePushControls();
   }
 
@@ -2379,10 +2407,11 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     persistBrowserWorkspace();
   }
 
-  function pendingLoginRetry(lines, workspaceMode) {
+  function pendingLoginRetry(lines, workspaceMode, workspaceId = '') {
     const retry = state.loginRetry;
     if (!retry || !Array.isArray(retry.ids) || !retry.ids.length) return null;
-    if (retry.workspaceMode !== workspaceMode || Boolean(retry.requireNonPersonal) !== elements.loginRequireNonPersonal.checked) {
+    if (retry.workspaceMode !== workspaceMode || String(retry.workspaceId || '') !== workspaceId
+      || Boolean(retry.requireNonPersonal) !== elements.loginRequireNonPersonal.checked) {
       clearLoginRetry();
       return null;
     }
@@ -2403,18 +2432,18 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     return { ...retry, accounts, ids };
   }
 
-  function setLoginRetry(results, lines, workspaceMode) {
+  function setLoginRetry(results, lines, workspaceMode, workspaceId = '') {
     const failed = (Array.isArray(results) ? results : [])
       .filter(item => isRetryableLoginFailure(item))
       .map(item => ({ id: String(item.id), email: String(item.email || '').trim() }))
       .filter((item, index, rows) => rows.findIndex(other => other.id === item.id) === index);
     state.loginRetry = failed.length
-      ? { ids: failed.map(item => item.id), accounts: failed, workspaceMode, requireNonPersonal: elements.loginRequireNonPersonal.checked, inputEmails: loginInputIdentity(lines) }
+      ? { ids: failed.map(item => item.id), accounts: failed, workspaceMode, workspaceId, requireNonPersonal: elements.loginRequireNonPersonal.checked, inputEmails: loginInputIdentity(lines) }
       : null;
     updateLoginExportActions();
   }
 
-  function setLoginRetryFromProgress(lines, workspaceMode) {
+  function setLoginRetryFromProgress(lines, workspaceMode, workspaceId = '') {
     const failed = [...state.loginProgress.values()]
       .filter(record => record.id && record.status === 'error' && isRetryableLoginFailure({
         id: record.id,
@@ -2424,7 +2453,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       .map(record => ({ id: String(record.id), email: String(record.email || '').trim() }))
       .filter((item, index, rows) => rows.findIndex(other => other.id === item.id) === index);
     state.loginRetry = failed.length
-      ? { ids: failed.map(item => item.id), accounts: failed, workspaceMode, inputEmails: loginInputIdentity(lines) }
+      ? { ids: failed.map(item => item.id), accounts: failed, workspaceMode, workspaceId, requireNonPersonal: elements.loginRequireNonPersonal.checked, inputEmails: loginInputIdentity(lines) }
       : null;
     updateLoginExportActions();
   }
@@ -3881,13 +3910,16 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     elements.exportLoginBusiness.disabled = true;
     let retryInputLines = [];
     let retryWorkspaceMode = "all";
+    let retryWorkspaceId = "";
     try {
       const inputLines = parseLoginAccounts(elements.loginAccounts.value);
       const concurrency = selectedTaskConcurrency();
       const workspaceMode = getLoginWorkspaceMode();
+      const workspaceId = getTargetWorkspaceId({ required: workspaceMode === 'workspace' });
       retryInputLines = inputLines;
       retryWorkspaceMode = workspaceMode;
-      const retry = pendingLoginRetry(inputLines, workspaceMode);
+      retryWorkspaceId = workspaceId;
+      const retry = pendingLoginRetry(inputLines, workspaceMode, workspaceId);
       const lines = retry
         ? retry.accounts.map(item => inputLines.find(line => loginAccountEmail(line).toLowerCase() === String(item.email || '').toLowerCase()) || item.email)
         : inputLines;
@@ -3925,11 +3957,14 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
         record.id = String(row.id || row.account?.id || "");
         appendLoginProgress(record, "账号已导入，等待并发队列调度", { stage: 0, status: "waiting" });
       });
-      setStatus(elements.loginStatus, `正在${workspaceMode === "session" ? "协议登录" : "获取全部工作区 RT"} ${lines.length} 个账号，并发 ${concurrency}...`);
+      const operationLabel = workspaceMode === "session" ? "协议登录"
+        : workspaceMode === 'workspace' ? `加入工作区 ${workspaceId}` : "获取全部工作区 RT";
+      setStatus(elements.loginStatus, `正在${operationLabel}，共 ${lines.length} 个账号，并发 ${concurrency}...`);
       const pipeline = await loginIcloudStream("/api/v2/accounts/protocol-login-pipeline", {
         ids,
         concurrency,
         workspaceMode,
+        ...(workspaceMode === 'workspace' ? { workspaceId } : {}),
         requireNonPersonal: elements.loginRequireNonPersonal.checked,
         ...selectedLoginProxyNetwork(),
       }, (name, data) => {
@@ -3956,6 +3991,8 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
           if (data.ok) {
             const doneText = workspaceMode === "session"
               ? "协议登录完成，Session 已就绪"
+              : workspaceMode === 'workspace'
+                ? `已加入并授权工作区 ${workspaceId}`
               : data.personalOk && !data.businessSuccess ? "个人工作区 RT 已保存"
                 : `RT 已就绪：个人 ${data.personalOk ? 1 : 0} 个，非个人工作区 ${data.businessSuccess || 0} 个`;
             appendLoginProgress(record, doneText, { stage: workspaceMode === "session" ? 4 : 6, status: "success" });
@@ -3977,7 +4014,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       state.loginBusinessIds = [...new Set([...previousBusinessIds, ...results.filter((item) => Number(item.businessSuccess) > 0).map((item) => String(item.id))])];
       state.loginLastIds = [...new Set([...previousLastIds, ...successful.map((item) => String(item.id))])];
       state.loginLastRtKind = workspaceMode;
-      setLoginRetry(results, inputLines, workspaceMode);
+      setLoginRetry(results, inputLines, workspaceMode, workspaceId);
       elements.exportLoginSessions.disabled = state.loginSessionIds.length === 0;
       updateLoginExportActions();
       if (selectedPushTarget() !== 'none' && workspaceMode !== "session") {
@@ -3995,7 +4032,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       Array.from(state.loginProgress.values()).filter((record) => record.status === "waiting" || record.status === "running").forEach((record) => {
         appendLoginProgress(record, `服务连接中断：${message}`, { status: "error", level: "error" });
       });
-      setLoginRetryFromProgress(retryInputLines, retryWorkspaceMode);
+      setLoginRetryFromProgress(retryInputLines, retryWorkspaceMode, retryWorkspaceId);
       if (/手机号|手机|验证码|otp|phone|mfa|2fa/i.test(message)) showLoginModal(message);
       setStatus(elements.loginStatus, message, "error");
     } finally {
@@ -4436,9 +4473,14 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     if (!state.loginProgress.size) elements.loginAccountCount.textContent = `${countLoginAccountLines()} 个账号`;
   });
   elements.loginWorkspaceMode?.addEventListener("change", () => {
-    if (state.loginRetry && state.loginRetry.workspaceMode !== getLoginWorkspaceMode()) clearLoginRetry();
+    if (state.loginRetry && (state.loginRetry.workspaceMode !== getLoginWorkspaceMode()
+      || String(state.loginRetry.workspaceId || '') !== getTargetWorkspaceId())) clearLoginRetry();
     updateLoginExportActions();
     updateLoginStageRail([...state.loginProgress.values()]);
+  });
+  elements.loginTargetWorkspaceId?.addEventListener('input', () => {
+    if (state.loginRetry && String(state.loginRetry.workspaceId || '') !== getTargetWorkspaceId()) clearLoginRetry();
+    updateLoginExportActions();
   });
   elements.loginProxyMode?.addEventListener("change", () => selectedLoginProxyNetwork());
   elements.loginProxyLocalPort?.addEventListener("input", () => selectedLoginProxyNetwork());

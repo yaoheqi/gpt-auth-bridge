@@ -64,11 +64,11 @@ test('browser helper follows global concurrency for both five and ten account sl
   }
 });
 
-test('both protocol modes use fixed server concurrency and ignore browser overrides', async () => {
+test('all protocol modes use fixed server concurrency and ignore browser overrides', async () => {
   const accounts = Array.from({ length: 12 }, (_, id) => ({
     id: String(id), email: `fixture-${id}@example.com`, password: 'FixturePassword!', two_factor_secret: 'JBSWY3DPEHPK3PXP',
   }));
-  for (const workspaceMode of ['session', 'all']) {
+  for (const workspaceMode of ['session', 'all', 'workspace']) {
     for (const configured of [2, 10]) {
       for (const requested of [undefined, 1, 20, 80]) {
         let handler;
@@ -83,10 +83,10 @@ test('both protocol modes use fixed server concurrency and ignore browser overri
           requireAdmin() {}, ensureDatabase: async () => {}, findAccountById: id => accounts[Number(id)],
           getSessionReloginConcurrency: requested => resolveProtocolLoginConcurrency({ requested, globalConcurrency: configured }),
           protocolRequestNetwork: () => ({}), runSessionHealthCheckForAccount: run,
-          runAllWorkspaceCodexAuthForAccount: run, publicAccountView: account => account,
+          runAllWorkspaceCodexAuthForAccount: run, runBusinessCodexAuthForAccount: run, publicAccountView: account => account,
         });
         let payload;
-        await handler({ body: { ids: accounts.map(account => account.id), workspaceMode, concurrency: requested }, headers: {} }, {
+        await handler({ body: { ids: accounts.map(account => account.id), workspaceMode, workspaceId: 'business-1', concurrency: requested }, headers: {} }, {
           status() { return this; }, json(value) { payload = value; },
         });
         assert.equal(payload.success, accounts.length, JSON.stringify(payload));

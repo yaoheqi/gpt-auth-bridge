@@ -16,7 +16,7 @@ test('cancelled non-personal acquisition never starts another attempt', async ()
   assert.equal(calls, 1);
 });
 
-test('required non-personal workspace retries both modes at most three times and stops on success', async () => {
+test('required non-personal workspace retries Session and all-workspace modes at most three times and stops on success', async () => {
   for (const workspaceMode of ['session', 'all']) {
     for (const succeedsAt of [2, 3, 4]) {
       let calls = 0;
@@ -33,6 +33,27 @@ test('required non-personal workspace retries both modes at most three times and
   }
 });
 
+test('required target workspace retries the complete Session and authorization attempt at most three times', async () => {
+  for (const succeedsAt of [2, 3, 4]) {
+    let sessionCalls = 0;
+    let workspaceCalls = 0;
+    const result = await runProtocolLoginPipelineAccount(account, {
+      workspaceMode: 'workspace',
+      workspaceId: 'business-1',
+      requireNonPersonal: true,
+      runSessionLogin: async () => { sessionCalls++; return { ok: true }; },
+      runTargetWorkspace: async () => {
+        workspaceCalls++;
+        return { ok: workspaceCalls === succeedsAt, error: '工作区尚不可用' };
+      },
+    });
+    assert.equal(sessionCalls, Math.min(succeedsAt, 3));
+    assert.equal(workspaceCalls, Math.min(succeedsAt, 3));
+    assert.equal(result.attempts, workspaceCalls);
+    assert.equal(result.ok, succeedsAt <= 3);
+  }
+});
+
 test('required non-personal workspace stops immediately on definitive credential rejection', async () => {
   let calls = 0;
   const result = await runProtocolLoginPipelineAccount(account, { workspaceMode: 'all', requireNonPersonal: true,
@@ -41,18 +62,21 @@ test('required non-personal workspace stops immediately on definitive credential
   assert.equal(result.terminalReason, 'password_invalid');
 });
 
-test('both login modes return terminal reasons for explicit credential rejections only', async () => {
-  for (const workspaceMode of ['session', 'all']) {
+test('all login modes return terminal reasons for explicit credential rejections only', async () => {
+  for (const workspaceMode of ['session', 'all', 'workspace']) {
     for (const [error, reason] of [['invalid_username_or_password', 'password_invalid'], ['MFAVerify: invalid_code', 'totp_invalid'], ['account_deleted', 'account_unavailable'], ['MFA HTTP 403', undefined]]) {
       const fail = async () => { throw new Error(error); };
-      const result = await runProtocolLoginPipelineAccount(account, { workspaceMode, runSessionLogin: fail, runAllWorkspaces: fail });
+      const result = await runProtocolLoginPipelineAccount(account, {
+        workspaceMode, workspaceId: 'business-1',
+        runSessionLogin: fail, runAllWorkspaces: fail, runTargetWorkspace: fail,
+      });
       assert.equal(result.terminalReason, reason);
     }
   }
 });
 
-test('Session and all-workspace modes reject incomplete credentials before starting either flow', async () => {
-  for (const workspaceMode of ['session', 'all']) {
+test('every login mode rejects incomplete credentials before starting its flow', async () => {
+  for (const workspaceMode of ['session', 'all', 'workspace']) {
     for (const extra of [
       { session_access_token: 'session-token' },
     ]) {
@@ -60,8 +84,10 @@ test('Session and all-workspace modes reject incomplete credentials before start
       let completed = 0;
       const result = await runProtocolLoginPipelineAccount(input, {
         workspaceMode,
+        workspaceId: 'business-1',
         runSessionLogin: () => assert.fail('must reject before Web login'),
         runAllWorkspaces: () => assert.fail('must reject before Codex login'),
+        runTargetWorkspace: () => assert.fail('must reject before workspace auth'),
         hooks: { done: () => { completed++; } },
       });
       assert.equal(result.ok, false);
@@ -89,6 +115,35 @@ test('Session mode runs Web login only and reports the actual Session outcome', 
     assert.equal(result.personalOk, false);
     assert.deepEqual(events, ['protocol', 'protocol', ok]);
   }
+});
+
+test('target workspace mode establishes a Session and then authorizes only the requested workspace', async () => {
+  const events = [];
+  const result = await runProtocolLoginPipelineAccount(account, {
+    workspaceMode: 'workspace',
+    workspaceId: 'business-2',
+    runSessionLogin: async (_current, { requireNonPersonal, onLog }) => {
+      assert.equal(requireNonPersonal, false);
+      onLog({ msg: 'web-login' });
+      return { ok: true };
+    },
+    runTargetWorkspace: async (_current, { workspaceId, onLog }) => {
+      assert.equal(workspaceId, 'business-2');
+      onLog({ msg: 'workspace-auth' });
+      return { ok: true };
+    },
+    runAllWorkspaces: () => assert.fail('target mode must not authorize every workspace'),
+    hooks: {
+      start: data => events.push(data.phase),
+      phase: data => events.push(data.phase),
+      log: data => events.push(data.phase),
+    },
+  });
+  assert.deepEqual(events, ['protocol', 'protocol', 'business', 'business']);
+  assert.equal(result.ok, true);
+  assert.equal(result.sessionOk, true);
+  assert.equal(result.businessSuccess, 1);
+  assert.equal(result.workspaceId, 'business-2');
 });
 
 test('all-workspace mode, including the retired personal alias, never runs Web login', async () => {

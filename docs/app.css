@@ -1077,6 +1077,24 @@ label:has(#login-push-sub2-only) { display: none !important; }
   accent-color: var(--accent);
 }
 
+.login-target-workspace {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.login-target-workspace input {
+  width: min(320px, 42vw);
+  min-height: 38px;
+  padding: 8px 10px;
+  color: var(--text);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
 .login-workbench-actions {
   display: flex;
   flex-wrap: nowrap;

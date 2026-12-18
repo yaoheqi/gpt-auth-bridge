@@ -272,7 +272,16 @@ export function createWebSessionMethods({
     async importStoredCookieStorageState() {
       let state;
       try { state = JSON.parse(String(this.account?.storage_state_json || '')); } catch { state = null; }
+      return this.restoreCookieStorageState(state);
+    },
+
+    async restoreCookieStorageState(storageState) {
+      let state = storageState;
+      if (typeof state === 'string') {
+        try { state = JSON.parse(state); } catch { state = null; }
+      }
       const cookies = Array.isArray(state?.cookies) ? state.cookies : [];
+      await this.jar.removeAllCookies();
       let imported = 0;
       for (const item of cookies) {
         const domain = String(item?.domain || '').trim();

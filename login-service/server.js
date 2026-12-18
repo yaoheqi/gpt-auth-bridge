@@ -151,6 +151,7 @@ const publicAccountView = account => projectPublicAccount(account, { sessionHeal
 
 const requireAdmin = (_req, _res, next) => next();
 registerTeamCheckoutRoutes(app);
+registerChangeEmailRoutes(app);
 
 app.use(createApiRetiredMiddleware());
 
@@ -1525,7 +1526,7 @@ app.get('/api/v2/system/proxy-health', requireAdmin, (_req, res) => {
 });
 
 registerBrowserSessionProbeRoute(app, { requireAdmin, ensureDatabase, findAccountById, getSessionReloginConcurrency, protocolRequestNetwork, accountRequestNetwork, probeSessionThroughConfiguredProxy });
-registerProtocolPipelineRoutes(app, { requireAdmin, ensureDatabase, findAccountById, getSessionReloginConcurrency, protocolRequestNetwork, runSessionHealthCheckForAccount, runAllWorkspaceCodexAuthForAccount, publicAccountView });
+registerProtocolPipelineRoutes(app, { requireAdmin, ensureDatabase, findAccountById, getSessionReloginConcurrency, protocolRequestNetwork, runSessionHealthCheckForAccount, runAllWorkspaceCodexAuthForAccount, runBusinessCodexAuthForAccount, publicAccountView });
 registerProtocolLogoutAllRoutes(app, {
   updateAccount: (id, patch) => accountRepository.updateById(id, patch),
   requireAdmin, ensureDatabase, findAccountById, getConcurrency: getSessionReloginConcurrency, protocolRequestNetwork,

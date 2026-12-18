@@ -55,7 +55,7 @@ export function registerBrowserSessionProbeRoute(app, { requireAdmin, ensureData
   });
 }
 
-export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDatabase, findAccountById, getSessionReloginConcurrency, protocolRequestNetwork, runSessionHealthCheckForAccount, runAllWorkspaceCodexAuthForAccount, publicAccountView }) {
+export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDatabase, findAccountById, getSessionReloginConcurrency, protocolRequestNetwork, runSessionHealthCheckForAccount, runAllWorkspaceCodexAuthForAccount, runBusinessCodexAuthForAccount, publicAccountView }) {
   app.post('/api/v2/accounts/protocol-login-pipeline', requireAdmin, async (req, res) => {
     try {
       await ensureDatabase();
@@ -64,6 +64,8 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
       if (!accounts.length) throw new Error('请先选择要处理的账号');
       const concurrency = getSessionReloginConcurrency(req.body?.concurrency);
       const workspaceMode = normalizeProtocolPipelineMode(req.body?.workspaceMode);
+      const workspaceId = String(req.body?.workspaceId || '').trim();
+      if (workspaceMode === 'workspace' && !workspaceId) throw new Error('请输入要加入的工作区 ID');
       const requestNetwork = protocolRequestNetwork(req.body || {});
       const owner = req.body.monitorOwner;
       const execute = async (hooks = {}) => mapWithConcurrency(accounts, concurrency, async account => {
@@ -74,13 +76,16 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
           return result;
         }
         const work = () => runProtocolLoginPipelineAccount(account, {
-          workspaceMode, requireNonPersonal: req.body?.requireNonPersonal === true, hooks: { ...hooks, done: undefined },
+          workspaceMode, workspaceId, requireNonPersonal: req.body?.requireNonPersonal === true, hooks: { ...hooks, done: undefined },
           runSessionLogin: (current, options) => runSessionHealthCheckForAccount(current, {
             reloginOnInvalid: true, forceRelogin: true, loginOnly: true,
             ...options, ...requestNetwork,
           }),
           runAllWorkspaces: (current, options) => runAllWorkspaceCodexAuthForAccount(current, {
             ...options, ...requestNetwork,
+          }),
+          runTargetWorkspace: (current, options) => runBusinessCodexAuthForAccount(findAccountById(current.id) || current, {
+            ...options, force: true, ...requestNetwork,
           }),
         });
         let result;
@@ -107,7 +112,7 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
             done: data => sse.send('account_done', data),
           });
           sse.send('summary', {
-            ok: true, concurrency, workspaceMode, results,
+            ok: true, concurrency, workspaceMode, ...(workspaceMode === 'workspace' ? { workspaceId } : {}), results,
             success: results.filter(item => item.ok).length,
             failed: results.filter(item => !item.ok).length,
             accounts: accounts.map(account => publicAccountView(findAccountById(account.id) || account)),
@@ -117,7 +122,7 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
         return;
       }
       const results = await execute();
-      res.json({ ok: true, concurrency, workspaceMode, results, success: results.filter(item => item.ok).length, failed: results.filter(item => !item.ok).length });
+      res.json({ ok: true, concurrency, workspaceMode, ...(workspaceMode === 'workspace' ? { workspaceId } : {}), results, success: results.filter(item => item.ok).length, failed: results.filter(item => !item.ok).length });
     } catch (error) {
       sendOperationError(res, error);
     }

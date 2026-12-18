@@ -84,7 +84,7 @@ test('protocol login UI uses the shared account parser', async () => {
   assert.match(source, /const parts = splitLoginAccount\(line\)/);
 });
 
-test('protocol login UI exposes Session and all-workspace RT modes with Sub2 push', async () => {
+test('protocol login UI exposes Session, all-workspace and target-workspace modes with Sub2 push', async () => {
   const source = (await Promise.all(['index.html', 'app.js'].map(file => fs.readFile(path.join(__dirname, '..', 'docs', file), 'utf8')))).join('\n');
   const start = source.indexOf('async function startProtocolLogin');
   const pushStart = source.indexOf('async function exportLoginSub2api', start);
@@ -94,6 +94,8 @@ test('protocol login UI exposes Session and all-workspace RT modes with Sub2 pus
   assert.match(source, /<input type="radio" name="login-workspace-mode" value="session" \/>仅协议登录/);
   assert.doesNotMatch(source, /<option value="personal">/);
   assert.match(source, /<input type="radio" name="login-workspace-mode" value="all" checked \/>全部工作区 RT/);
+  assert.match(source, /<input type="radio" name="login-workspace-mode" value="workspace" \/>加入指定工作区/);
+  assert.match(source, /id="login-target-workspace-id"/);
   assert.match(source, /id="login-proxy-mode"/);
   assert.match(source, /name="login-proxy-mode" value="local"[^>]*\/>本地代理/);
   const proxyOptions = source.match(/<fieldset id="login-proxy-mode"[^>]*>[\s\S]*?<\/fieldset>/)?.[0];
@@ -107,6 +109,8 @@ test('protocol login UI exposes Session and all-workspace RT modes with Sub2 pus
   assert.match(source, /id="export-login-business"[^>]*>下载 Business sub2api<\/button>/);
   assert.doesNotMatch(workflow, /proxyPool:\s*""/);
   assert.match(workflow, /workspaceMode/);
+  assert.match(workflow, /\.\.\.\(workspaceMode === 'workspace' \? \{ workspaceId \} : \{\}\)/);
+  assert.match(workflow, /getTargetWorkspaceId\(\{ required: workspaceMode === 'workspace' \}\)/);
   assert.match(workflow, /workspaceMode !== "session"/);
   assert.match(workflow, /\/api\/v2\/accounts\/export-sessions/);
   assert.match(workflow, /chatgpt-sessions\.\$\{getTimestampToken\(\)\}\.txt/);

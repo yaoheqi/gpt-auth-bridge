@@ -9,7 +9,8 @@ import { requestSignal } from './request-scope.js';
 
 // Old clients may still submit personal; it now includes all workspaces.
 export function normalizeProtocolPipelineMode(value) {
-  return String(value || '').trim() === 'session' ? 'session' : 'all';
+  const mode = String(value || '').trim();
+  return ['session', 'workspace'].includes(mode) ? mode : 'all';
 }
 
 export async function runProtocolLoginPipelineAccount(account, options) {
@@ -42,25 +43,45 @@ export async function runProtocolLoginPipelineAccount(account, options) {
 }
 
 async function executeProtocolLogin(account, {
-  workspaceMode, requireNonPersonal = false, runSessionLogin, runAllWorkspaces, hooks = {},
+  workspaceMode, workspaceId = '', requireNonPersonal = false, runSessionLogin, runAllWorkspaces, runTargetWorkspace, hooks = {},
 }) {
   const mode = normalizeProtocolPipelineMode(workspaceMode);
   const identity = { id: account.id, email: account.email };
-  const phase = mode === 'session' ? 'protocol' : 'codex';
+  const phase = mode === 'all' ? 'codex' : 'protocol';
   hooks.start?.({ ...identity, phase });
   const onLog = current => data => hooks.log?.({ ...data, ...identity, phase: current });
   let result;
   try {
     const issue = protocolLoginCredentialIssue(account);
     if (issue) throw new Error(issue);
-    if (mode === 'session') {
-      const session = await runSessionLogin(account, { requireNonPersonal, onLog: onLog('protocol') });
+    if (mode !== 'all') {
+      const session = await runSessionLogin(account, {
+        requireNonPersonal: mode === 'session' && requireNonPersonal,
+        onLog: onLog('protocol'),
+      });
       result = {
         ok: Boolean(session.ok), phase: session.ok ? 'done' : 'protocol',
         sessionOk: Boolean(session.ok), personalOk: false, businessSuccess: 0, businessErrors: [],
         nonPersonalOk: Boolean(session.nonPersonalOk),
         ...(!session.ok ? { error: session.error || session.detail || '协议登录失败', ...validationFailureFields(session) } : {}),
       };
+      if (mode === 'workspace' && result.ok) {
+        hooks.phase?.({ ...identity, phase: 'business' });
+        const target = await runTargetWorkspace(account, {
+          workspaceId,
+          onLog: onLog('business'),
+        });
+        result = {
+          ...result,
+          ok: Boolean(target.ok),
+          phase: target.ok ? 'done' : 'business',
+          businessTotal: 1,
+          businessSuccess: target.ok ? 1 : 0,
+          businessErrors: target.ok ? [] : [target.error || '指定工作区授权失败'],
+          workspaceId,
+          ...(!target.ok ? { error: target.error || '指定工作区授权失败', ...validationFailureFields(target) } : {}),
+        };
+      }
     } else {
       result = await runAllWorkspaces(account, {
         requireNonPersonal,
@@ -113,6 +134,7 @@ export async function runAllWorkspaceCodexAuth({
       result.personalOk = true;
     }
     await persistCookies(storage);
+    const verifiedAuthStorage = storage;
     result.businessTotal = workspaceIds.length;
     const remainingIds = workspaceIds.filter(id => id !== firstId);
     if (!remainingIds.length) {
@@ -123,6 +145,11 @@ export async function runAllWorkspaceCodexAuth({
     onPhase('business');
     for (const workspaceId of remainingIds) {
       try {
+        // Workspace selection can replace the auth-session cookie. Restore the
+        // verified post-login cookie set before each subsequent grant so a
+        // larger workspace catalog does not fall back into repeated password
+        // and TOTP verification.
+        await flow.restoreCookieStorageState?.(verifiedAuthStorage);
         flow.workspaceSelection = { mode: 'id', workspaceId };
         flow.forbidPhoneChallenge = true;
         flow.log(`授权 Business 工作区 ${workspaceId}`);
