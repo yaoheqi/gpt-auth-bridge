@@ -70,6 +70,7 @@ export function createWebSessionMethods({
     async startChatGptWebSignIn() {
       await this.ensureProxyConnectivity();
       await this.resetAuthSession();
+      await this.prepareEmailCodeInbox();
       if (this.reuseStoredSession) await this.importStoredCookieStorageState();
       this.log('ChatGPT Web：打开登录页并获取 CSRF');
       await this.humanPause('navigate');

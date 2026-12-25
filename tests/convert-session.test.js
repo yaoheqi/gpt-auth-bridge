@@ -98,6 +98,8 @@ function loadPageScript(options = {}) {
     projectLoginAccounts, sharedAccountKey, healthCredentialKey, mergeSharedAccounts, loginCredentialLines,
     // Model evaluation has its own browser integration coverage.
     initializeModelEvaluation: () => ({ reset() {}, refresh() {} }),
+    // Manual verification has separate real browser and SSE coverage.
+    createManualEmailInputs: () => ({ handle() {}, clear() {} }),
     splitPasswordTotpLine,
     OPERATION_SCHEMA_VERSION,
     validatePushResults,

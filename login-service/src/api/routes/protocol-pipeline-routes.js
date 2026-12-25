@@ -7,6 +7,7 @@ import { probeBrowserAccount } from '../../services/browser-session-probe.js';
 import { withSessionTransport, checkSessionHealth } from '../../../../src/session-network.js';
 import { requestSignal } from '../../services/request-scope.js';
 import { monitorCoordinator } from '../../services/monitor-coordinator.js';
+import { manualEmailCodeBroker, withManualEmailCodeInput } from '../../services/manual-email-code.js';
 
 export function registerBrowserSessionProbeRoute(app, { requireAdmin, ensureDatabase, findAccountById, getSessionReloginConcurrency, protocolRequestNetwork, accountRequestNetwork, probeSessionThroughConfiguredProxy }) {
   app.post('/api/v2/accounts/monitor-lease', requireAdmin, async (req, res) => {
@@ -56,8 +57,17 @@ export function registerBrowserSessionProbeRoute(app, { requireAdmin, ensureData
 }
 
 export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDatabase, findAccountById, getSessionReloginConcurrency, protocolRequestNetwork, runSessionHealthCheckForAccount, runAllWorkspaceCodexAuthForAccount, runBusinessCodexAuthForAccount, publicAccountView }) {
+  app.post('/api/v2/accounts/email-code', requireAdmin, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const result = manualEmailCodeBroker.submit(req.body || {});
+    res.status(result.status || 200).json(result);
+  });
   app.post('/api/v2/accounts/protocol-login-pipeline', requireAdmin, async (req, res) => {
     try {
+      const manualEmailCode = req.body?.manualEmailCode === true && !req.body?.monitorOwner;
+      if (manualEmailCode && !wantsEventStream(req)) {
+        return res.status(400).json({ ok: false, error: '手动邮箱接码需要保持实时登录连接' });
+      }
       await ensureDatabase();
       const ids = normalizeAccountIds(req.body?.ids);
       const accounts = ids.map(findAccountById).filter(Boolean);
@@ -75,7 +85,9 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
           hooks.done?.(result);
           return result;
         }
-        const work = () => runProtocolLoginPipelineAccount(account, {
+        const work = () => withManualEmailCodeInput(
+          manualEmailCode && hooks.emailCodeInput ? () => hooks.emailCodeInput({ id: account.id, email: account.email }) : null,
+          () => runProtocolLoginPipelineAccount(account, {
           workspaceMode, workspaceId, requireNonPersonal: req.body?.requireNonPersonal === true, hooks: { ...hooks, done: undefined },
           runSessionLogin: (current, options) => runSessionHealthCheckForAccount(current, {
             reloginOnInvalid: true, forceRelogin: true, loginOnly: true,
@@ -87,7 +99,7 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
           runTargetWorkspace: (current, options) => runBusinessCodexAuthForAccount(findAccountById(current.id) || current, {
             ...options, force: true, ...requestNetwork,
           }),
-        });
+        }));
         let result;
         try {
           result = owner ? await monitorCoordinator.run([account.email], owner, work) : await work();
@@ -115,6 +127,11 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
             log: data => sse.send('account_log', data),
             timing: data => sse.send('account_timing', data),
             done: data => sse.send('account_done', data),
+            emailCodeInput: identity => manualEmailCodeBroker.wait({
+              signal: requestSignal(),
+              onRequired: challenge => sse.send('email_code_required', { ...identity, ...challenge }),
+              onResolved: challenge => sse.send('email_code_resolved', { ...identity, ...challenge }),
+            }),
           });
           sse.send('summary', {
             ok: true, concurrency, workspaceMode, ...(workspaceMode === 'workspace' ? { workspaceId } : {}), results,

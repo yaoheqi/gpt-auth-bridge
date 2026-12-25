@@ -310,6 +310,9 @@
               <label class="button button-secondary converter-free-filter" id="login-non-personal-filter" title="仅选择非个人工作区；未获取到时重新登录，最多尝试三次">
                 <input id="login-require-non-personal" type="checkbox" />必须获取非个人工作区
               </label>
+              <label class="button button-secondary converter-free-filter" id="manual-email-code-toggle" title="开启后，邮箱验证将等待你手动输入验证码，最长 5 分钟；仅用于主动登录，定时测活不会等待手动输入。">
+                <input id="login-manual-email-code" type="checkbox" />手动邮箱接码
+              </label>
               <div class="monitor-controls">
                 <span class="push-label" aria-hidden="true">测活</span>
                 <fieldset id="session-monitor-choice" class="push-target">
@@ -355,7 +358,7 @@
             <div class="login-account-input-wrap">
               <label class="login-account-label" for="login-accounts">
                 账号输入
-                <small>每行一个账号，格式：账号----密码----2fa、账号---密码---2fa 或 账号--密码--2fa</small>
+                <small>每行一个账号，格式：账号----密码----2fa、账号---密码---2fa 或 账号--密码--2fa；可在末尾添加 ----邮箱接码API</small>
                 <textarea id="login-accounts" spellcheck="false" autocomplete="off" placeholder="email@example.com----password----TOTP_SECRET"></textarea>
               </label>
               <div class="login-account-actions">
@@ -434,6 +437,11 @@
               <button class="button button-secondary" id="copy-login-failed" type="button" disabled>复制失败账号</button>
             </div>
             <div class="status-line" id="login-status" role="status" aria-live="polite">登录服务未开始。</div>
+            <section id="manual-email-inputs" class="manual-email-inputs" aria-labelledby="manual-email-title" hidden>
+              <h3 id="manual-email-title">等待邮箱验证码</h3>
+              <p>请从对应账号的最新邮件中复制六位验证码。提交后继续当前登录；刷新或关闭页面会结束等待。</p>
+              <div data-manual-email-list></div>
+            </section>
             <div class="shared-account-links">
               <p id="login-shared-status" role="status">登录成功后自动同步到其他功能，无需下载再导入。</p>
               <button class="button button-secondary" id="use-shared-login-accounts" type="button">使用共享账号</button>
@@ -609,7 +617,7 @@
     <div class="login-modal hidden" id="login-modal" role="dialog" aria-modal="true" aria-labelledby="login-modal-title" aria-describedby="login-modal-message" aria-hidden="true" tabindex="-1">
       <div class="login-modal-card" role="document">
         <strong id="login-modal-title">需要完成人工验证</strong>
-        <div class="status-line" id="login-modal-message">登录服务返回了手机号或验证码验证步骤。当前流程不会在此页面收集或代提交这些信息，请检查账号凭据后重新启动协议登录。</div>
+        <div class="status-line" id="login-modal-message">邮箱验证可在登录前开启“手动邮箱接码”；其他人工验证请在官方页面完成后重新登录。</div>
         <div class="login-workbench-actions">
           <button class="button button-primary" id="close-login-modal" type="button">关闭提示</button>
         </div>

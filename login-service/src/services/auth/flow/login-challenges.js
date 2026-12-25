@@ -3,6 +3,7 @@ import {
   AUTH_BASE_URL as defaultAUTH_BASE_URL,
   AUTH_MFA_VERIFY_URL as defaultAUTH_MFA_VERIFY_URL,
   AUTH_PASSWORD_VERIFY_URL as defaultAUTH_PASSWORD_VERIFY_URL,
+  AUTH_EMAIL_OTP_VALIDATE_URL as defaultAUTH_EMAIL_OTP_VALIDATE_URL,
   normalizeAuthContinueUrl as defaultNormalizeAuthContinueUrl,
 } from '../../../../lib/openai-auth-urls.js';
 import {
@@ -20,6 +21,11 @@ import {
 import { resolveOpenAiAccountPassword as defaultResolveOpenAiAccountPassword } from '../auth-records.js';
 import { validationError } from '../../../../lib/validation-error.js';
 import { readAuthWorkspacePayload } from '../../../../lib/workspace-page.js';
+import { readEmailCodeApi as defaultReadEmailCodeApi, waitForEmailCode as defaultWaitForEmailCode } from '../../../../lib/email-code-api.js';
+import { emailVerificationFailure, emailVerificationPayloadReason,
+  emailVerificationRedirectFailure } from '../../../../lib/email-verification-response.js';
+import { manualEmailCodeEnabled as defaultManualEmailCodeEnabled,
+  requestManualEmailCode as defaultRequestManualEmailCode } from '../../manual-email-code.js';
 
 /** Request-owned operations. Configuration and repositories are supplied by the composition root. */
 export function createLoginChallengeMethods({
@@ -27,6 +33,11 @@ export function createLoginChallengeMethods({
   AUTH_BASE_URL = defaultAUTH_BASE_URL,
   AUTH_MFA_VERIFY_URL = defaultAUTH_MFA_VERIFY_URL,
   AUTH_PASSWORD_VERIFY_URL = defaultAUTH_PASSWORD_VERIFY_URL,
+  AUTH_EMAIL_OTP_VALIDATE_URL = defaultAUTH_EMAIL_OTP_VALIDATE_URL,
+  readEmailCodeApi = defaultReadEmailCodeApi,
+  waitForEmailCode = defaultWaitForEmailCode,
+  manualEmailCodeEnabled = defaultManualEmailCodeEnabled,
+  requestManualEmailCode = defaultRequestManualEmailCode,
   OPENAI_CODEX_REDIRECT_URI = defaultOPENAI_CODEX_REDIRECT_URI,
   buildOpenAIAuthorizationUrl = defaultBuildOpenAIAuthorizationUrl,
   firstNonEmpty = defaultFirstNonEmpty,
@@ -88,6 +99,7 @@ export function createLoginChallengeMethods({
     async preferPasswordLoginStep(result = {}) {
       if (!this.isEmailCodeChallenge(result)) return result;
       this.assertPasswordTotpCredentials();
+      if (this.account.email_code_api_url || manualEmailCodeEnabled()) return this.emailCodeVerify(result);
       if (this.emailPasswordSwitchAttempted || this.passwordSubmitted || this.totpSubmitted) {
         throw validationError('EMAIL_VERIFICATION_REQUIRED');
       }
@@ -106,6 +118,121 @@ export function createLoginChallengeMethods({
         throw validationError('EMAIL_VERIFICATION_REQUIRED');
       }
       return { continueUrl: url, pageType: 'login_password' };
+    },
+
+    async prepareEmailCodeInbox() {
+      if (manualEmailCodeEnabled()) {
+        if (!this.emailCodeBaselineReady) {
+          this.emailCodesSeen = new Set();
+          this.emailCodesSubmitted = new Set();
+          this.emailMessagesSeen = new Set();
+          this.emailCodeBaselineReceivedAt = '';
+          this.emailCodeBaselineReady = true;
+        }
+        return;
+      }
+      if (!this.account.email_code_api_url || this.emailCodeBaselineReady) return;
+      const previous = await readEmailCodeApi(this.account.email_code_api_url, this.account.email);
+      this.emailCodesSeen = new Set(previous.code ? [previous.code] : []);
+      this.emailMessagesSeen = new Set(previous.messageId ? [previous.messageId] : []);
+      this.emailCodesSubmitted = new Set();
+      this.emailCodeBaselineReceivedAt = previous.receivedAt || '';
+      this.emailCodeBaselineReady = true;
+    },
+
+    async emailCodeVerify(challenge = {}) {
+      const manual = manualEmailCodeEnabled();
+      if (!this.account.email_code_api_url && !manual) throw validationError('EMAIL_VERIFICATION_REQUIRED');
+      if (manual && !this.emailCodeBaselineReady) await this.prepareEmailCodeInbox();
+      // Baseline must be read before triggering mail, never after receiving a challenge.
+      if (!this.emailCodeBaselineReady || (this.emailCodeAttempts || 0) >= 2) {
+        throw validationError('EMAIL_CODE_REJECTED');
+      }
+      this.emailCodeAttempts = (this.emailCodeAttempts || 0) + 1;
+      const referer = challenge.continueUrl || `${AUTH_BASE_URL}/email-verification`;
+      if (new URL(referer).origin !== AUTH_BASE_URL) throw validationError('EMAIL_CODE_REJECTED');
+      this.log(manual ? '需要邮箱验证，请在页面输入邮箱验证码（最多等待 5 分钟）'
+        : '需要邮箱验证，等待接码 API 返回新的验证码（最多 90 秒）');
+      const logged = new Set();
+      const observationLabels = {
+        no_mail: '接码接口暂未返回邮件，继续等待',
+        baseline_message: '已排除登录前的旧邮件，继续等待新邮件',
+        older_message: '已排除早于登录前记录的旧邮件，继续等待',
+        baseline_code: '已排除登录前已存在的验证码，继续等待',
+        already_submitted: '已排除本次流程已经提交过的验证码，继续等待',
+        new_message: '邮件标识与登录前不同，新邮件检查通过',
+        unseen_code: '验证码与登录前记录不同，缺少可比较的邮件标识',
+      };
+      const message = manual ? await requestManualEmailCode() : await waitForEmailCode(this.account.email_code_api_url, this.account.email,
+        { excluded: this.emailCodesSeen, excludedMessages: this.emailMessagesSeen,
+          submittedCodes: this.emailCodesSubmitted, returnMessage: true,
+          baselineReceivedAt: this.emailCodeBaselineReceivedAt, read: readEmailCodeApi,
+          onObservation: ({ kind }) => {
+            if (!logged.has(kind) && observationLabels[kind]) this.log(observationLabels[kind]);
+            logged.add(kind);
+          } });
+      const code = typeof message === 'string' ? message : message.code;
+      this.emailCodesSubmitted ||= new Set();
+      if (!/^\d{6}$/.test(code) || this.emailCodesSubmitted.has(code)) throw validationError('EMAIL_CODE_REJECTED');
+      this.emailCodesSubmitted.add(code);
+      if (message.messageId) this.emailMessagesSeen?.add(message.messageId);
+      this.emailCodesSeen.add(code);
+      this.log(manual ? '已收到手动输入，提交邮箱验证' : '已取得新的邮箱验证码，提交邮箱验证');
+      const response = await this.fetch(AUTH_EMAIL_OTP_VALIDATE_URL, {
+        method: 'POST', redirect: 'manual',
+        headers: this.browserHeaders({ accept: 'application/json', 'content-type': 'application/json',
+          origin: AUTH_BASE_URL, referer }),
+        body: JSON.stringify({ code }),
+      });
+      const location = response.headers.get('location');
+      let result;
+      if ([301, 302, 303].includes(response.status) && location) {
+        const failure = emailVerificationRedirectFailure(response);
+        if (failure) throw validationError(failure.code, failure);
+        result = this.authResponseResult({}, new URL(location, AUTH_EMAIL_OTP_VALIDATE_URL).toString());
+      } else {
+        if (!response.ok) {
+          this.log(`邮箱验证码提交返回 HTTP ${response.status}，已停止本次登录`, 'warn');
+          const failure = await emailVerificationFailure(response);
+          throw validationError(failure.code, failure);
+        }
+        const body = await response.text();
+        let payload;
+        try { payload = JSON.parse(body); }
+        catch {
+          const failure = await emailVerificationFailure(new Response(body, { headers: response.headers }));
+          if (failure.code === 'ACCOUNT_DEACTIVATED') throw validationError(failure.code, failure);
+          throw validationError('AUTH_CONTINUATION_FAILED', { reason: 'EMAIL_VERIFY_JSON' });
+        }
+        if (payload?.success === false || payload?.error || emailVerificationPayloadReason(payload)) {
+          const failure = await emailVerificationFailure(response, payload);
+          throw validationError(failure.code, failure);
+        }
+        result = this.authResponseResult(payload);
+      }
+      const redirectFailure = result.continueUrl && emailVerificationRedirectFailure(response, result.continueUrl);
+      if (redirectFailure) throw validationError(redirectFailure.code, redirectFailure);
+      if (this.isEmailCodeChallenge(result)) throw validationError('EMAIL_CODE_REJECTED', { reason: 'EMAIL_VERIFY_CHALLENGE' });
+      if (!result.continueUrl) {
+        const factor = this.extractMfaFactorId(result);
+        if (factor && this.isMfaChallenge(result)) result.continueUrl = `${AUTH_BASE_URL}/mfa-challenge/${factor}`;
+        else if ((this.passwordSubmitted || this.totpSubmitted)
+          && ['codex', 'chatgpt'].includes(this.authContinuation?.phase)
+          && !this.authContinuation.recoveryAttempted && typeof this.resumeVerifiedOAuth === 'function') {
+          // Resume only the original PKCE/state with this cookie jar. The navigation
+          // helper accepts consent/callback only, so this cannot replay credentials.
+          result.continueUrl = await this.resumeVerifiedOAuth(this.authContinuation.phase);
+        }
+        else throw validationError('AUTH_CONTINUATION_FAILED', { reason: 'EMAIL_VERIFY_CONTINUATION' });
+      }
+      const next = new URL(result.continueUrl);
+      if ((this.passwordSubmitted && ['/log-in', '/log-in/password'].includes(next.pathname))
+        || (this.totpSubmitted && this.isMfaChallenge(result))) throw validationError('AUTH_CONTINUATION_FAILED', { reason: 'EMAIL_VERIFY_REPLAY' });
+      if (next.origin !== AUTH_BASE_URL && next.origin !== 'https://chatgpt.com'
+        && !result.continueUrl.startsWith(OPENAI_CODEX_REDIRECT_URI + '?')) throw validationError('AUTH_CONTINUATION_FAILED', { reason: 'EMAIL_VERIFY_ORIGIN' });
+      this.assertSupportedAuthStep(result);
+      this.log('邮箱验证通过，继续登录授权');
+      return result;
     },
 
     assertSupportedAuthStep({ continueUrl = '' } = {}) {
@@ -164,6 +291,7 @@ export function createLoginChallengeMethods({
 
     async startOAuthSession({ useLoginHint = true, prompt = 'login' } = {}) {
       await this.ensureProxyConnectivity();
+      await this.prepareEmailCodeInbox();
       const oauthUrl = this.prepareLoginUrl(prompt, { useLoginHint });
       this.authContinuation = { phase: 'codex', url: oauthUrl, recoveryAttempted: false };
       this.authResponseWorkspaces = null;
@@ -239,8 +367,8 @@ export function createLoginChallengeMethods({
       });
       if (!response.ok) throw new Error(`PasswordVerify请求失败: ${await this.formatErrorResponse(response)}`);
       const payload = await response.json();
-      const result = this.authResponseResult(payload);
-      if (this.isEmailCodeChallenge(result)) throw validationError('EMAIL_VERIFICATION_REQUIRED');
+      let result = this.authResponseResult(payload);
+      if (this.isEmailCodeChallenge(result)) result = await this.emailCodeVerify(result);
       this.assertSupportedAuthStep(result);
       // Some valid MFA responses carry the factor only in the JSON payload.
       const factorId = this.extractMfaFactorId(result);
@@ -293,14 +421,15 @@ export function createLoginChallengeMethods({
       });
       const location = response.headers.get('location');
       if ([301, 302, 303, 307, 308].includes(response.status) && location) {
-        return this.authResponseResult({}, new URL(location, AUTH_MFA_VERIFY_URL).toString());
+        const result = this.authResponseResult({}, new URL(location, AUTH_MFA_VERIFY_URL).toString());
+        return this.isEmailCodeChallenge(result) ? this.emailCodeVerify(result) : result;
       }
       if (!response.ok) {
         throw new Error(`MFAVerify请求失败: ${await this.formatErrorResponse(response)}`);
       }
       const payload = await response.json().catch(() => { throw validationError('AUTH_CONTINUATION_FAILED'); });
       const result = this.authResponseResult(payload);
-      if (this.isEmailCodeChallenge(result)) throw validationError('EMAIL_VERIFICATION_REQUIRED');
+      if (this.isEmailCodeChallenge(result)) return this.emailCodeVerify(result);
       return result;
     },
   };

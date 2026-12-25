@@ -105,6 +105,15 @@ export function createCoreMethods({
       this.discoveredWorkspaces = null;
       this.authContinuation = null;
       this.authResponseWorkspaces = null;
+      this.emailCodeBaselineReady = false;
+      this.emailCodesSeen = null;
+      this.emailMessagesSeen = null;
+      this.emailCodesSubmitted = null;
+      this.emailCodeBaselineReceivedAt = '';
+      this.emailCodeAttempts = 0;
+      this.emailPasswordSwitchAttempted = false;
+      this.passwordSubmitted = false;
+      this.totpSubmitted = false;
     },
 
     async formatErrorResponse(response) {

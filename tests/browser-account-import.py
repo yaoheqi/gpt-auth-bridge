@@ -26,7 +26,8 @@ def check_account_import(browser, url):
         assert buttons == ['导入文件', '退出全部会话', '自踢', '重设 2FA']
         existing = f'existing@example.com----pass----{secret}'
         imported = [f'left@example.com---pass--{secret}', f'right@example.com--pass---{secret}',
-                    f'internal@example.com----pass--with----dashes----{secret}', f'triple@example.com---pass---{secret}']
+                    f'internal@example.com----pass--with----dashes----{secret}',
+                    f'triple@example.com---pass---{secret}----https\\://mail.example.test/api/key=fixture--private']
         page.locator('#login-accounts').fill(existing)
         with page.expect_file_chooser() as chooser:
             page.locator('#import-login-file').click()
@@ -44,6 +45,7 @@ def check_account_import(browser, url):
         expect(page.locator('#login-status')).to_contain_text('全部流程完成：成功 5')
         assert {row['email'].split('@')[0]: row['password'] for row in calls} == {
             'existing': 'pass', 'left': '-pass', 'right': 'pass-', 'internal': 'pass--with----dashes', 'triple': 'pass'}
+        assert next(row for row in calls if row['email'] == 'triple@example.com')['email_code_api_url'] == 'https://mail.example.test/api/key=fixture--private'
         # A bad row rejects the whole file without exposing its credentials.
         page.locator('#login-file-input').set_input_files({'name': 'bad.txt', 'mimeType': 'text/plain',
             'buffer': (imported[0] + '\nnot-an-account--private-fixture--bad!secret').encode()})

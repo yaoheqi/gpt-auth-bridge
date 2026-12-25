@@ -340,6 +340,7 @@ export class SqliteAccountRepository {
       openai_name: profile.openai_name || '',
       openai_birthdate: profile.openai_birthdate || '',
       two_factor_secret: dec(profile.two_factor_secret_enc),
+      email_code_api_url: dec(profile.email_code_api_url_enc),
       totp_reset_pending: profile.totp_reset_pending_enc ? JSON.parse(dec(profile.totp_reset_pending_enc)) : null,
       session_access_token: dec(session.access_token_enc),
       session_json: dec(session.session_json_enc),
@@ -436,9 +437,9 @@ export class SqliteAccountRepository {
       VALUES (?, ?, ?)
     `).run(id, enc(account.password), enc(account.raw));
     this.db.prepare(`
-      INSERT OR REPLACE INTO openai_profiles(account_id, openai_password_enc, openai_name, openai_birthdate, two_factor_secret_enc, totp_reset_pending_enc)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(id, enc(account.openai_password), account.openai_name || '', account.openai_birthdate || '', enc(account.two_factor_secret), enc(account.totp_reset_pending ? JSON.stringify(account.totp_reset_pending) : ''));
+      INSERT OR REPLACE INTO openai_profiles(account_id, openai_password_enc, openai_name, openai_birthdate, two_factor_secret_enc, totp_reset_pending_enc, email_code_api_url_enc)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(id, enc(account.openai_password), account.openai_name || '', account.openai_birthdate || '', enc(account.two_factor_secret), enc(account.totp_reset_pending ? JSON.stringify(account.totp_reset_pending) : ''), enc(account.email_code_api_url));
     this.db.prepare(`
       INSERT OR REPLACE INTO sessions(account_id, access_token_enc, session_json_enc, storage_state_path, storage_state_json_enc, health, health_checked_at, health_detail, plus_trial_eligible, plus_trial_campaign, plus_trial_country, plus_trial_checked_at, plus_trial_detail)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -486,17 +487,19 @@ export class SqliteAccountRepository {
 
   #upsertProfile(accountId, imported) {
     this.db.prepare(`
-      INSERT INTO openai_profiles(account_id, openai_password_enc, openai_name, openai_birthdate, two_factor_secret_enc)
-      VALUES (?, ?, '', '', ?)
+      INSERT INTO openai_profiles(account_id, openai_password_enc, openai_name, openai_birthdate, two_factor_secret_enc, email_code_api_url_enc)
+      VALUES (?, ?, '', '', ?, ?)
       ON CONFLICT(account_id) DO UPDATE SET
         openai_password_enc = COALESCE(excluded.openai_password_enc, openai_profiles.openai_password_enc),
-        two_factor_secret_enc = COALESCE(excluded.two_factor_secret_enc, openai_profiles.two_factor_secret_enc)
+        two_factor_secret_enc = COALESCE(excluded.two_factor_secret_enc, openai_profiles.two_factor_secret_enc),
+        email_code_api_url_enc = COALESCE(excluded.email_code_api_url_enc, openai_profiles.email_code_api_url_enc)
     `).run(
       accountId,
       (imported.openai_password || (imported.mode === 'password_totp' ? imported.password : ''))
         ? this.secrets.encrypt(imported.openai_password || imported.password || '')
         : null,
       imported.two_factor_secret ? this.secrets.encrypt(imported.two_factor_secret) : null,
+      imported.email_code_api_url ? this.secrets.encrypt(imported.email_code_api_url) : null,
     );
   }
 

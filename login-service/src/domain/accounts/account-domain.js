@@ -1,4 +1,4 @@
-import { splitPasswordTotpLine } from '../../../../docs/login-account-format.js';
+import { splitPasswordTotpLine, normalizeEmailCodeApiUrl } from '../../../../docs/login-account-format.js';
 import { randomUUID } from 'node:crypto';
 import { OPENAI_STAGES, inferOpenAiStage, normalizeOpenAiStage, stageStatusLabel } from '../../../lib/account-stages.js';
 import { hasTotpSecret, normalizeTotpSecret, validateTotpSecret } from '../../../lib/totp.js';
@@ -128,6 +128,7 @@ export function normalizeDbAccount(value = {}, { now = () => new Date().toISOStr
     openai_password: String(value.openai_password || value.openaiPassword || '').trim(), openai_name: String(value.openai_name || value.openaiName || '').trim(),
     openai_birthdate: String(value.openai_birthdate || value.openaiBirthdate || '').trim(), two_factor_secret: normalizeTotpSecret(value.two_factor_secret || value.twoFactorSecret || ''),
     raw: String(value.raw || '').trim(),
+    email_code_api_url: normalizeEmailCodeApiUrl(value.email_code_api_url || splitPasswordTotpLine(value.raw)[3] || ''),
     totp_reset_pending: normalizeTotpResetPending(value.totp_reset_pending),
     openai_rt: String(value.openai_rt || value.openaiRt || value.rt_token || '').trim(), openai_access_token: String(value.openai_access_token || value.openaiAccessToken || '').trim(),
     openai_id_token: String(value.openai_id_token || value.openaiIdToken || '').trim(), openai_account_id: String(value.openai_account_id || value.openaiAccountId || '').trim(),
@@ -276,13 +277,15 @@ export function parseAccount(line) {
   const text = String(line || '').trim();
   if (!text) throw new Error('空行');
   const parts = splitPasswordTotpLine(text);
-  if (parts.length !== 3) throw new Error('账户格式错误，仅支持 email----password----2fa、email---password---2fa、email--password--2fa 或 email|password|2fa');
+  if (![3, 4].includes(parts.length)) throw new Error('账户格式错误，请填写 email----password----2fa，可在末尾添加 ----邮箱接码API');
   const [emailRaw, password, secretRaw] = parts;
   const email = stripExportNamePrefix(emailRaw);
   if (!email || !email.includes('@')) throw new Error('缺少有效邮箱');
   if (!password) throw new Error('GPT 密码不能为空');
   const secret = validateTotpSecret(secretRaw);
-  return { email, password, openai_password: password, two_factor_secret: secret, raw: text, mode: 'password_totp' };
+  const emailCodeApi = normalizeEmailCodeApiUrl(parts[3]);
+  return { email, password, openai_password: password, two_factor_secret: secret,
+    ...(emailCodeApi ? { email_code_api_url: emailCodeApi } : {}), raw: text, mode: 'password_totp' };
 }
 export function parseManagementImportLine(line) {
   return parseAccount(line);
@@ -290,7 +293,7 @@ export function parseManagementImportLine(line) {
 export function parseUserImportLine(line) {
   const text = String(line || '').trim();
   if (!text) throw new Error('空行');
-  if (splitPasswordTotpLine(text).length === 3) return parseManagementImportLine(text);
+  if ([3, 4].includes(splitPasswordTotpLine(text).length)) return parseManagementImportLine(text);
   const parts = text.split('----').map(part => part.trim());
   if (parts.length === 2 && parts[0]?.includes('@') && parts[1]) {
     const email = stripExportNamePrefix(parts[0]);
@@ -313,7 +316,7 @@ export function mergeImportedAccount(existing, imported, { now = () => new Date(
     existing.email = imported.email || existing.email;
     existing.emailKey = normalizeEmail(existing.email);
     if ('password' in imported) existing.password = imported.password || '';
-    for (const key of ['openai_password', 'two_factor_secret', 'raw', 'openai_rt', 'auth_phone_number', 'auth_phone_sms_url']) {
+    for (const key of ['openai_password', 'two_factor_secret', 'raw', 'openai_rt', 'auth_phone_number', 'auth_phone_sms_url', 'email_code_api_url']) {
       if (imported[key]) existing[key] = key === 'two_factor_secret' ? normalizeTotpSecret(imported[key]) : imported[key];
     }
     existing.status = imported.openai_rt ? '已导入RT' : imported.mode === 'password_totp' ? '已导入密码+2FA' : '已更新账号';
@@ -337,7 +340,8 @@ export function buildOriginalImportLine(account) {
   if (account.auth_phone_number) extras.push(`auth_phone=${account.auth_phone_number}`);
   if (account.auth_phone_sms_url) extras.push(`auth_phone_sms_url=${account.auth_phone_sms_url}`);
   if (hasTotpSecret(account)) {
-    const base = [account.email, String(account.openai_password || account.password || '').trim(), normalizeTotpSecret(account.two_factor_secret)].join('|');
+    const api = normalizeEmailCodeApiUrl(account.email_code_api_url || splitPasswordTotpLine(account.raw)[3]);
+    const base = [account.email, String(account.openai_password || account.password || '').trim(), normalizeTotpSecret(account.two_factor_secret), ...(api ? [api] : [])].join('|');
     return extras.length ? [base, ...extras].join('----') : base;
   }
   const raw = String(account.raw || '').trim();

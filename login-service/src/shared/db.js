@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 const MIGRATIONS = [
   {
@@ -226,6 +226,10 @@ ALTER TABLE business_credentials ADD COLUMN workspace_credentials_json TEXT;
   {
     version: 8,
     sql: `ALTER TABLE openai_profiles ADD COLUMN totp_reset_pending_enc TEXT;`,
+  },
+  {
+    version: 9,
+    sql: `ALTER TABLE openai_profiles ADD COLUMN email_code_api_url_enc TEXT;`,
   },
 ];
 

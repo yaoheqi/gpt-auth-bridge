@@ -2198,3 +2198,29 @@ body.is-model-evaluation { background: #f5f7f8; }
 .shared-account-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 16px; }
 .shared-account-links p { flex-basis: 100%; margin: 0 0 4px; font-size: 13px; color: var(--muted, #61717b); }
 .shared-account-links .button { padding: 8px 12px; font-size: 13px; }
+.manual-email-inputs {
+  margin: 14px 0;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.manual-email-inputs h3 { margin: 0 0 6px; font-size: 16px; }
+.manual-email-inputs p { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.manual-email-form {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(130px, 170px) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.manual-email-form label { overflow-wrap: anywhere; font-size: 13px; }
+.manual-email-form input { min-width: 0; width: 100%; padding: 10px; letter-spacing: .12em; }
+.manual-email-status { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+@media (max-width: 680px) {
+  .manual-email-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .manual-email-form label, .manual-email-form input { grid-column: 1 / -1; }
+  .manual-email-form .button { padding: 9px 8px; }
+}

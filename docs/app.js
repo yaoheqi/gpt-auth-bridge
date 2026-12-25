@@ -1,10 +1,11 @@
-import { splitPasswordTotpLine } from './login-account-format.js';
+import { splitPasswordTotpLine, normalizeEmailCodeApiUrl } from './login-account-format.js';
 import { initializeTeamCheckout } from './team-checkout.js';
 import { initializeModelEvaluation } from './model-evaluation.js';
 import { evaluationAccountOwner } from './evaluation-accounts.js';
 import { projectLoginAccounts, sharedAccountKey, healthCredentialKey, mergeSharedAccounts, loginCredentialLines } from './account-workspace.js';
 import { validationFailureHint, validationFailureFields, validationFailureLabel } from './validation-failure.js';
 import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent } from './operation-contract.js';
+import { createManualEmailInputs } from './manual-email-input.js';
 
 (async () => {
   let taskConcurrency = null;
@@ -177,7 +178,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     retained.loginProgress = [];
     const ids = new Set(['login-proxy-local-port', 'login-proxy-pool', 'sub2api-models', 'sub2api-concurrency',
       'sub2api-load-factor', 'sub2api-priority', 'sub2api-fingerprint-mode', 'download-scope', 'health-filter',
-      'usage-filter', 'sub2api-operation', 'split-scope', 'converter-skip-free', 'login-require-non-personal']);
+      'usage-filter', 'sub2api-operation', 'split-scope', 'converter-skip-free', 'login-require-non-personal', 'login-manual-email-code']);
     const names = new Set(['push-target', 'login-proxy-mode', 'login-workspace-mode', 'session-monitor']);
     const fields = browserFields().filter(field => ids.has(field.id) || names.has(field.name)
       || (field.id && document.getElementById(field.id)?.closest('.push-config')));
@@ -276,6 +277,8 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     pushConverted: document.querySelector('#push-converted'),
     converterSkipFree: document.querySelector('#converter-skip-free'),
     loginRequireNonPersonal: document.querySelector('#login-require-non-personal'),
+    manualEmailCode: document.querySelector('#login-manual-email-code'),
+    manualEmailToggle: document.querySelector('#manual-email-code-toggle'),
     loginNonPersonalFilter: document.querySelector('#login-non-personal-filter'),
     converterFreeFilter: document.querySelector('#converter-free-filter'),
     converterFreeCount: document.querySelector('#converter-free-count'),
@@ -365,6 +368,10 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     logoutAllSessions: document.querySelector("#logout-all-sessions"),
     logoutProgress: document.querySelector("#logout-progress"),
   };
+
+  const manualEmailInputs = createManualEmailInputs({
+    root: document.querySelector('#manual-email-inputs'), fetch: pageFetch,
+  });
 
   const exampleSession = {
     user: {
@@ -2132,12 +2139,13 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     if (!rows.length) throw new Error("请输入账号，每行一个");
     return rows.map((line, index) => {
       const parts = splitLoginAccount(line);
-      if (parts.length !== 3 || !parts.every(Boolean) || !parts[0].includes("@")) {
-        throw new Error(`第 ${index + 1} 行必须是 账号----密码----2fa、账号---密码---2fa 或 账号--密码--2fa`);
+      if (![3, 4].includes(parts.length) || !parts.every(Boolean) || !parts[0].includes("@")) {
+        throw new Error(`第 ${index + 1} 行必须是 账号----密码----2fa、账号---密码---2fa 或 账号--密码--2fa，可在末尾添加 ----邮箱接码API`);
       }
       if (!/^[A-Z2-7]+=*$/i.test(parts[2].replace(/[\s-]+/g, ''))) {
         throw new Error(`第 ${index + 1} 行的 2FA 密钥不是有效的 Base32`);
       }
+      if (parts.length === 4) normalizeEmailCodeApiUrl(parts[3]);
       return line;
     });
   }
@@ -2338,7 +2346,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     lines.forEach((line, order) => {
       const parts = splitLoginAccount(line);
       const email = parts[0];
-      state.loginSensitiveValues.push(parts[1], parts[2]);
+      state.loginSensitiveValues.push(parts[1], parts[2], parts[3]);
       state.loginProgress.set(email.toLowerCase(), {
         id: "",
         email,
@@ -2663,6 +2671,10 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       });
       if (!dataLines.length) return;
       const data = validateOperationEvent(name, JSON.parse(dataLines.join("\n")), { operationId });
+      if (name === 'email_code_required' || name === 'email_code_resolved') {
+        manualEmailInputs.handle(name, data, operationId, streamSignal);
+        return;
+      }
       if (name === "browser_state") { await acceptBrowserState(data); return; }
       if (name === "summary") summary = data;
       if (name === "error") throw new Error(String(data.message || data.error?.message || data.error || "协议登录失败"));
@@ -2694,6 +2706,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     await persistBrowserWorkspace(true, true);
     return summary;
     } finally {
+      manualEmailInputs.clear(operationId);
       streamSignal.removeEventListener('abort', cancelReader);
       if (!completed) {
         controller.abort();
@@ -2788,6 +2801,8 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     elements.converterFreeFilter.classList.toggle('hidden', login || state.format === 'sub2api-tools');
     elements.loginNonPersonalFilter.classList.toggle('hidden', !login);
     elements.loginRequireNonPersonal.disabled = monitorBusy || protocolLogoutBusy || elements.startProtocolLogin.disabled;
+    elements.manualEmailToggle.classList.toggle('hidden', !login);
+    elements.manualEmailCode.disabled = monitorBusy || protocolLogoutBusy || elements.startProtocolLogin.disabled;
     elements.converterSkipFree.disabled = pushBusy || monitorBusy || converterFilterSaving;
     elements.converterFreeCount.textContent = converterFilterSaving ? '保存中…' : selection.skippedFree ? `（${selection.skippedFree}）` : '';
     elements.pushConverted.disabled = pushBusy || monitorBusy || converterFilterSaving || target === 'none' || !selection.accounts.length;
@@ -3614,8 +3629,8 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     if (!account?.two_factor_secret) return;
     elements.loginAccounts.value = elements.loginAccounts.value.split(/\r?\n/).map(line => {
       const parts = splitLoginAccount(line);
-      if (parts.length !== 3 || parts[0].toLowerCase() !== account.email.toLowerCase()) return line;
-      return [account.email, account.openai_password || account.password, account.two_factor_secret].join('----');
+      if (![3, 4].includes(parts.length) || parts[0].toLowerCase() !== account.email.toLowerCase()) return line;
+      return [account.email, account.openai_password || account.password, account.two_factor_secret, ...(parts[3] ? [parts[3]] : [])].join('----');
     }).join('\n');
     state.loginSensitiveValues.push(account.two_factor_secret);
     return { password: account.openai_password || account.password, totp: account.two_factor_secret,
@@ -3938,6 +3953,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     const isCurrent = workspaceTaskIsCurrent();
     elements.startProtocolLogin.disabled = true;
     elements.loginRequireNonPersonal.disabled = true;
+    elements.manualEmailCode.disabled = true;
     elements.resetLoginTotp.disabled = true;
     elements.protocolLogoutAll.disabled = true;
     elements.selfLeaveWorkspaces.disabled = true;
@@ -4003,6 +4019,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
         workspaceMode,
         ...(workspaceMode === 'workspace' ? { workspaceId } : {}),
         requireNonPersonal: elements.loginRequireNonPersonal.checked,
+        manualEmailCode: elements.manualEmailCode.checked,
         ...selectedLoginProxyNetwork(),
       }, (name, data) => {
         const record = loginProgressRecord(data);
@@ -4611,6 +4628,9 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
   elements.loginRequireNonPersonal.addEventListener('change', () => {
     clearLoginRetry(); updateLoginExportActions(); persistBrowserWorkspace();
   });
+  elements.manualEmailCode.addEventListener('change', () => {
+    clearLoginRetry(); updateLoginExportActions(); persistBrowserWorkspace();
+  });
   elements.converterSkipFree?.addEventListener('change', async () => {
     const isCurrent = workspaceTaskIsCurrent();
     const previous = !elements.converterSkipFree.checked;
@@ -4840,6 +4860,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       node, value: node.value, checked: node.checked, disabled: node.disabled, type: node.type,
     }));
     const blockWorkspaceTasks = (release = false) => {
+      manualEmailInputs.clear();
       sharedHealth.clear();
       freshHealth.clear();
       knownHealthPlans.clear();

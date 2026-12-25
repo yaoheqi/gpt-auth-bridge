@@ -1,6 +1,7 @@
 export const AUTH_BASE_URL = 'https://auth.openai.com';
 export const AUTH_AUTHORIZE_CONTINUE_URL = `${AUTH_BASE_URL}/api/accounts/authorize/continue`;
 export const AUTH_PASSWORD_VERIFY_URL = `${AUTH_BASE_URL}/api/accounts/password/verify`;
+export const AUTH_EMAIL_OTP_VALIDATE_URL = `${AUTH_BASE_URL}/api/accounts/email-otp/validate`;
 export const AUTH_WORKSPACE_SELECT_URL = `${AUTH_BASE_URL}/api/accounts/workspace/select`;
 export const AUTH_PHONE_SEND_URL = `${AUTH_BASE_URL}/api/accounts/add-phone/send`;
 export const AUTH_PHONE_OTP_SEND_URL = `${AUTH_BASE_URL}/api/accounts/phone-otp/send`;

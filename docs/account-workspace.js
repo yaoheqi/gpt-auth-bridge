@@ -1,3 +1,4 @@
+import { normalizeEmailCodeApiUrl, splitPasswordTotpLine } from './login-account-format.js';
 // Credential projections are derived from the encrypted browser account snapshot.
 // They are never saved as a second copy in the conversion input.
 const text = value => String(value ?? '').trim();
@@ -73,7 +74,8 @@ export function loginCredentialLines(accounts = []) {
     const secret = text(account.two_factor_secret || account.totp_secret || account.totp).replace(/[\s-]+/g, '');
     if (!email.includes('@') || !password || !/^[A-Z2-7]+=*$/i.test(secret)) continue;
     if ([email, password].some(value => /[\r\n]/.test(value))) continue;
-    rows.set(email.toLowerCase(), `${email}----${password}----${secret}`);
+    const api = normalizeEmailCodeApiUrl(account.email_code_api_url || splitPasswordTotpLine(account.raw)[3]);
+    rows.set(email.toLowerCase(), `${email}----${password}----${secret}${api ? `----${api}` : ''}`);
   }
   return [...rows.values()];
 }

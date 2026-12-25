@@ -16,6 +16,7 @@ import { readLogoutAllResponse } from '../src/services/logout-all-response.js';
 import { randomUUID } from 'node:crypto';
 import { validationError } from '../lib/validation-error.js';
 import { createOpenAIJsonAuthFlow } from '../src/services/auth/openai-json-auth-flow.js';
+import { createLoginChallengeMethods } from '../src/services/auth/flow/login-challenges.js';
 
 // Import the same class factory the application composes. External boundaries
 // can be replaced without booting a server or constructing real workers.
@@ -55,6 +56,78 @@ function flowWithTransport(transport = async url => response(url)) {
   flow.fetch = makeFetchCookie(transport, flow.jar);
   return flow;
 }
+
+test('email OTP at username, password or after TOTP continues the same login exactly once', async () => {
+  for (const challengeAt of ['username', 'password', 'totp']) {
+    const calls = [], logs = [];
+    const challenge = { page: { type: 'email_otp_verification' }, continue_url: '/email-verification' };
+    const mfa = { page: { type: 'mfa' }, continue_url: '/mfa-challenge/fixture' };
+    const flow = flowWithTransport(async (url, init = {}) => {
+      if (init.method !== 'POST') return response(url);
+      calls.push(url);
+      let body;
+      if (url === authUrls.AUTH_AUTHORIZE_CONTINUE_URL) body = challengeAt === 'username' ? challenge : { continue_url: '/log-in/password' };
+      else if (url === authUrls.AUTH_PASSWORD_VERIFY_URL) body = challengeAt === 'password' ? challenge : mfa;
+      else if (url === authUrls.AUTH_MFA_VERIFY_URL) body = challengeAt === 'totp' ? challenge : { continue_url: CALLBACK };
+      else if (url === authUrls.AUTH_EMAIL_OTP_VALIDATE_URL) {
+        assert.deepEqual(JSON.parse(init.body), { code: '222222' });
+        body = challengeAt === 'username' ? { continue_url: '/log-in/password' }
+          : challengeAt === 'password' ? mfa : { continue_url: CALLBACK };
+      } else assert.fail('unexpected auth request');
+      return response(url, { body: JSON.stringify(body) });
+    });
+    Object.assign(flow, createLoginChallengeMethods({
+      readEmailCodeApi: async () => ({ code: '111111' }),
+      waitForEmailCode: async (_api, _email, options) => {
+        assert.ok(options.excluded.has('111111'));
+        return '222222';
+      },
+    }));
+    flow.account.email_code_api_url = 'https://mail.example.test/api/key=fixture-private';
+    flow.log = text => logs.push(text);
+    flow.fetchSentinelToken = async () => 'fixture';
+    await flow.prepareEmailCodeInbox();
+    assert.equal(await flow.advanceAuthStep(authUrls.AUTH_BASE_URL + '/log-in'), CALLBACK);
+    for (const url of [authUrls.AUTH_AUTHORIZE_CONTINUE_URL, authUrls.AUTH_PASSWORD_VERIFY_URL,
+      authUrls.AUTH_MFA_VERIFY_URL, authUrls.AUTH_EMAIL_OTP_VALIDATE_URL]) {
+      assert.equal(calls.filter(item => item === url).length, 1, `${challengeAt}: ${url}`);
+    }
+    assert.doesNotMatch(logs.join(' '), /111111|222222|fixture-private/);
+  }
+});
+
+test('email validation without continuation resumes the same OAuth cookies and PKCE but never credentials', async () => {
+  for (const destination of [CALLBACK, '/log-in/password']) {
+    let emailSubmits = 0, resumes = 0;
+    const original = `${authUrls.AUTH_BASE_URL}/oauth/authorize?client_id=fixture&state=original&code_challenge=original-pkce&prompt=login`;
+    const flow = flowWithTransport(async (url, init = {}) => {
+      assert.match(init.headers.cookie, /verified=original/);
+      if (url === authUrls.AUTH_EMAIL_OTP_VALIDATE_URL) {
+        emailSubmits++;
+        return response(url, { body: '{}' });
+      }
+      if (new URL(url).pathname === '/oauth/authorize') {
+        resumes++;
+        const query = new URL(url).searchParams;
+        assert.equal(query.get('state'), 'original');
+        assert.equal(query.get('code_challenge'), 'original-pkce');
+        assert.equal(query.has('prompt'), false);
+        return response(url, { status: 302, headers: { location: destination } });
+      }
+      assert.equal(init.method || 'GET', 'GET');
+      return response(url);
+    });
+    Object.assign(flow, createLoginChallengeMethods({ waitForEmailCode: async () => '222222' }));
+    Object.assign(flow, { account: { ...flow.account, email_code_api_url: 'https://mail.example.test/api/key=fixture' },
+      emailCodeBaselineReady: true, emailCodesSeen: new Set(), passwordSubmitted: true, totpSubmitted: true,
+      authContinuation: { phase: 'codex', url: original, recoveryAttempted: false } });
+    await flow.jar.setCookie('verified=original; Path=/; Secure', authUrls.AUTH_BASE_URL);
+    if (destination === CALLBACK) assert.equal((await flow.emailCodeVerify({})).continueUrl, CALLBACK);
+    else await assert.rejects(flow.emailCodeVerify({}), { code: 'AUTH_CONTINUATION_FAILED' });
+    assert.equal(emailSubmits, 1);
+    assert.equal(resumes, 1);
+  }
+});
 
 test('Web login supports a team-only catalog and strict mode never enters personal', async () => {
   for (const strict of [false, true]) {
