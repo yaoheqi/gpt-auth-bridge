@@ -30,6 +30,8 @@ accounts*.csv
 # Runtime state at any depth. The trailing slash keeps runtime-*.js source.
 runtime/
 runtime-*/
+# Local account exports, snapshots, reports and deployment helpers.
+/output/
 logs/
 *.log
 *.log.*
