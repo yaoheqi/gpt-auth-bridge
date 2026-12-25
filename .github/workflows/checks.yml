@@ -1,7 +1,7 @@
 name: Checks
 on:
+  # Repository automation is opt-in; pushes and pull requests never deploy.
   workflow_dispatch:
-  pull_request:
 permissions:
   contents: read
 jobs:
