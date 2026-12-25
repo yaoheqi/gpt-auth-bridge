@@ -10,7 +10,7 @@ export const EVALUATION_QUESTIONS = {
 };
 
 export function validateEvaluation(body = {}) {
-  const { account, api, question, model = 'gpt-6-astra' } = body || {};
+  const { account, api, question, model = 'gpt-6.3-astra' } = body || {};
   const reasoningEffort = body?.reasoningEffort === undefined ? (api?.protocol === 'chat' ? 'default' : 'medium') : body.reasoningEffort;
   if (!REASONING_EFFORTS.has(reasoningEffort)) {
     throw Object.assign(new Error('请选择有效的思考程度'), { statusCode: 400 });

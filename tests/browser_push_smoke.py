@@ -16,7 +16,11 @@ SUB2_PARAMETERS = {
 }
 SUB2_DEFAULTS = {
     'accountConcurrency': 50, 'priority': 1, 'loadFactor': 1000,
-    'fingerprintMode': 'session', 'models': ['gpt-5.5', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-6-astra'],
+    'fingerprintMode': 'session',
+    'models': [
+        'gpt-5.6-sol', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-sol',
+        'gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra', 'codex-auto-review',
+    ],
 }
 SUB2_FIELD_NAMES = {
     'accountConcurrency': 'concurrency', 'priority': 'priority', 'loadFactor': 'load-factor',

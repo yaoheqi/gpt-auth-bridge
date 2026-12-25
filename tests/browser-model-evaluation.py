@@ -13,6 +13,7 @@ from playwright.sync_api import sync_playwright, expect
 from browser_evaluation_push import check_evaluation_push
 from browser_evaluation_logout import check_evaluation_logout, check_non_personal_control
 from browser_evaluation_copy import check_evaluation_copy
+from browser_push_smoke import SUB2_DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[1]
 PARTIAL = '<html><body><svg width="1024" height="768" viewBox="0 0 1024 768"><rect width="1024" height="768" fill="#edf5f8"/><text x="72" y="100" font-size="30" fill="#24505a">Pelican in motion</text><g stroke="#24505a" stroke-width="8" fill="none"><circle cx="320" cy="540" r="100"/><circle cx="700" cy="540" r="100"/><path d="M320 540 440 340 550 540H320m120-200 260 200-80-260h-70"/></g>'
@@ -123,7 +124,8 @@ def main():
                 expect(page.locator('#converter-workspace')).to_be_hidden()
                 expect(page.locator('.top-nav [data-format="sub2api"]')).to_have_attribute('aria-pressed', 'false')
                 expect(start).to_be_disabled()
-                expect(page.locator('#evaluation-model')).to_have_value('gpt-6-astra')
+                expect(page.locator('#evaluation-model')).to_have_value('gpt-6.3-astra')
+                assert page.locator('#evaluation-models option').evaluate_all('options => options.map(o => o.value)') == SUB2_DEFAULTS['models']
                 expect(page.locator('#evaluation-reasoning-effort')).to_have_value('medium')
                 page.locator('#evaluation-reasoning-effort').select_option('high')
                 page.locator('#evaluation-import').click()
@@ -202,7 +204,7 @@ def main():
                 start.click()
                 expect(page.locator('#evaluation-status')).to_contain_text('测试完成')
                 assert len(requests) == 4
-                assert all(body['model'] == 'gpt-6-astra' and body['account']['email'] in ['first@example.com', 'third@example.com'] for body in requests)
+                assert all(body['model'] == 'gpt-6.3-astra' and body['account']['email'] in ['first@example.com', 'third@example.com'] for body in requests)
                 assert all(body['reasoningEffort'] == 'high' for body in requests)
                 expect(page.locator('#evaluation-status')).to_contain_text('失败 1')
                 expect(page.locator('#evaluation-progress-count')).to_have_text('4 / 4')
@@ -312,11 +314,18 @@ def main():
                 page.locator('#evaluation-preview-frame').scroll_into_view_if_needed()
                 page.screenshot(path=str(output / 'mobile.png'), full_page=True)
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+                # Wait for the debounced settings save before checking overrides after reload.
+                page.wait_for_function("""async () => {
+                    const fields = (await browserWorkspace.read())?.fields || [];
+                    return fields.some(f => f.id === 'evaluation-model' && f.value === 'custom-model')
+                        && fields.some(f => f.id === 'evaluation-reasoning-effort' && f.value === 'low');
+                }""", timeout=5000)
                 page.reload()
                 page.wait_for_load_state('networkidle')
                 page.locator('#model-evaluation-tab').click()
                 expect(panel).to_be_visible()
                 expect(page.locator('#evaluation-api-key')).to_have_value('')
+                expect(page.locator('#evaluation-model')).to_have_value('custom-model')
                 expect(page.locator('#evaluation-reasoning-effort')).to_have_value('low')
                 page.locator('input[name="evaluation-source"][value="accounts"]').check()
                 expect(page.locator('#evaluation-account-count')).to_have_text('2 个可测试账号 / 6 个导入账号 · 已跳过 3 个 free 账号')

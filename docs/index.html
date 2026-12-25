@@ -78,7 +78,7 @@
       <div class="tool-config output-config hidden" id="sub2api-output-config">
         <label class="wide">
           模型列表（逗号或空格分隔）
-          <input id="sub2api-models" type="text" value="gpt-5.5, gpt-5.6-sol, gpt-5.6-terra, gpt-6-astra" />
+          <input id="sub2api-models" type="text" value="gpt-5.6-sol, gpt-6-sol, gpt-6.1-sol, gpt-6.2-sol, gpt-6-astra, gpt-6.2-astra, gpt-6.3-astra, codex-auto-review" />
         </label>
         <label>
           导出账号并发
@@ -134,8 +134,17 @@
                   <label for="evaluation-protocol">接口类型<select id="evaluation-protocol"><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></label>
                   <small>支持基础地址或完整接口地址。Key 仅用于本次页面会话，不保存。</small>
                 </div>
-                <label for="evaluation-model">测试模型<input id="evaluation-model" list="evaluation-models" value="gpt-6-astra" maxlength="100" required spellcheck="false" /></label>
-                <datalist id="evaluation-models"><option value="gpt-6-astra"></option><option value="gpt-5.6-sol"></option><option value="gpt-5.6-terra"></option><option value="gpt-5.5"></option></datalist>
+                <label for="evaluation-model">测试模型<input id="evaluation-model" list="evaluation-models" value="gpt-6.3-astra" maxlength="100" required spellcheck="false" /></label>
+                <datalist id="evaluation-models">
+                  <option value="gpt-5.6-sol"></option>
+                  <option value="gpt-6-sol"></option>
+                  <option value="gpt-6.1-sol"></option>
+                  <option value="gpt-6.2-sol"></option>
+                  <option value="gpt-6-astra"></option>
+                  <option value="gpt-6.2-astra"></option>
+                  <option value="gpt-6.3-astra"></option>
+                  <option value="codex-auto-review"></option>
+                </datalist>
                 <div class="evaluation-reasoning-control">
                   <label for="evaluation-reasoning-effort">思考程度
                     <select id="evaluation-reasoning-effort" aria-describedby="evaluation-reasoning-hint">
@@ -633,7 +642,7 @@
             <label>优先级<input id="login-sub2-priority" type="number" min="1" max="100" step="1" value="1" /></label>
             <label>负载因子<input id="login-sub2-load-factor" type="number" min="1" max="10000" step="1" value="1000" /></label>
             <label>指纹收敛<select id="login-sub2-fingerprint-mode"><option value="off">关闭（透传）</option><option value="device">仅设备</option><option value="session" selected>设备+会话</option><option value="full">完全收敛</option></select></label>
-            <label class="wide">模型（逗号、空格或换行）<textarea id="login-sub2-models" rows="3" spellcheck="false">gpt-5.5&#10;gpt-5.6-sol&#10;gpt-5.6-terra&#10;gpt-6-astra</textarea></label>
+            <label class="wide">模型（逗号、空格或换行）<textarea id="login-sub2-models" rows="3" spellcheck="false">gpt-5.6-sol&#10;gpt-6-sol&#10;gpt-6.1-sol&#10;gpt-6.2-sol&#10;gpt-6-astra&#10;gpt-6.2-astra&#10;gpt-6.3-astra&#10;codex-auto-review</textarea></label>
           </div>
         </details>
       </div>

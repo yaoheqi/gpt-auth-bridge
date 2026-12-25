@@ -9,6 +9,7 @@ import vm from 'node:vm';
 import { splitPasswordTotpLine } from '../docs/login-account-format.js';
 import { projectLoginAccounts, sharedAccountKey, healthCredentialKey, mergeSharedAccounts, loginCredentialLines } from '../docs/account-workspace.js';
 import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent } from '../docs/operation-contract.js';
+import { normalizeSub2ApiSettings } from '../login-service/lib/sub2api-settings.js';
 
 function createFakeElement(selector, options = {}) {
   const classes = new Set();
@@ -234,12 +235,12 @@ function testSub2apiAccountUsesAccessTokenExpiry() {
   assert.equal(account.concurrency, 50);
   assert.equal(account.load_factor, 1000);
   assert.equal(account.priority, 1);
-  assert.deepEqual(account.credentials.model_mapping, {
-    "gpt-5.5": "gpt-5.5",
-    "gpt-5.6-sol": "gpt-5.6-sol",
-    "gpt-5.6-terra": "gpt-5.6-terra",
-    "gpt-6-astra": "gpt-6-astra",
-  });
+  const models = [
+    'gpt-5.6-sol', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-sol',
+    'gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra', 'codex-auto-review',
+  ];
+  assert.deepEqual(normalizeSub2ApiSettings().models, models);
+  assert.deepEqual(Object.entries(account.credentials.model_mapping), models.map(model => [model, model]));
   assert.equal(account.extra.codex_fingerprint_mode, "session");
 }
 

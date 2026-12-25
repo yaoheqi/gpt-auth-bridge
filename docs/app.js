@@ -16,6 +16,10 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     ...(typeof window !== 'undefined' && window.browserWorkspace ? { signal: options.signal
       ? AbortSignal.any([options.signal, window.browserWorkspace.signal]) : window.browserWorkspace.signal } : {}),
   });
+  const SUB2API_DEFAULT_MODELS = Object.freeze([
+    'gpt-5.6-sol', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-sol',
+    'gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra', 'codex-auto-review',
+  ]);
   const OUTPUT_LABELS = {
     sub2api: "sub2api",
     cpa: "CPA",
@@ -1282,12 +1286,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
         expires_at: sub2apiExpiresAt,
         organization_id: organizationId,
         plan_type: planType,
-        model_mapping: {
-          "gpt-5.5": "gpt-5.5",
-          "gpt-5.6-sol": "gpt-5.6-sol",
-          "gpt-5.6-terra": "gpt-5.6-terra",
-          "gpt-6-astra": "gpt-6-astra",
-        },
+        model_mapping: Object.fromEntries(SUB2API_DEFAULT_MODELS.map(model => [model, model])),
       },
       extra: {
         email,
@@ -3286,7 +3285,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       accountConcurrency: integer(settings.accountConcurrency, 50, 100), priority: integer(settings.priority, 1, 100),
       loadFactor: integer(settings.loadFactor, 1000, 10000),
       fingerprintMode: ['off', 'device', 'session', 'full'].includes(settings.fingerprintMode) ? settings.fingerprintMode : 'session',
-      models: models.length ? models : ['gpt-5.5', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-6-astra'],
+      models: models.length ? models : [...SUB2API_DEFAULT_MODELS],
     };
   }
 

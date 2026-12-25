@@ -1,8 +1,12 @@
 export const SUB2API_DEFAULT_MODELS = Object.freeze([
-  'gpt-5.5',
   'gpt-5.6-sol',
-  'gpt-5.6-terra',
+  'gpt-6-sol',
+  'gpt-6.1-sol',
+  'gpt-6.2-sol',
   'gpt-6-astra',
+  'gpt-6.2-astra',
+  'gpt-6.3-astra',
+  'codex-auto-review',
 ]);
 
 export const SUB2API_FINGERPRINT_MODES = Object.freeze(['off', 'device', 'session', 'full']);

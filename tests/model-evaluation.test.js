@@ -68,7 +68,7 @@ test('evaluation forwards chosen model and workspace to the fixed endpoint', asy
     assert.equal(result.model, model);
     assert.ok(!JSON.stringify(result).includes('fixture-token'));
   }
-  assert.equal(validateEvaluation({ account, question: 'pelican' }).model, 'gpt-6-astra');
+  assert.equal(validateEvaluation({ account, question: 'pelican' }).model, 'gpt-6.3-astra');
 });
 
 test('grading requires the final answer and leaves valid HTML for human review', () => {
