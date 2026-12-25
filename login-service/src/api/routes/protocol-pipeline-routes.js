@@ -91,6 +91,11 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
         let result;
         try {
           result = owner ? await monitorCoordinator.run([account.email], owner, work) : await work();
+          // Already-open clients use terminalReason to exclude an account from
+          // both the streamed progress fallback and the final retry selection.
+          if (!result.ok && result.validationFailure?.code === 'EMAIL_VERIFICATION_REQUIRED') {
+            result.terminalReason = 'email_verification_required';
+          }
           if (result.terminalReason) monitorCoordinator.record(account, result.terminalReason);
           else if (result.ok) monitorCoordinator.record(account, '');
         } catch (error) {

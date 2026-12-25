@@ -252,6 +252,7 @@ def main():
                 assert page.evaluate("async () => !(await browserWorkspace.read())")
                 assert not errors, errors
                 runpy.run_path(str(ROOT / 'tests/browser-progress-incremental.py'))['check_incremental_progress'](browser, url)
+                runpy.run_path(str(ROOT / 'tests/browser-login-retry.py'))['check_login_retry'](browser, url)
                 runpy.run_path(str(ROOT / 'tests/browser-session-monitor.py'))['check_session_monitor'](browser, url)
                 runpy.run_path(str(ROOT / 'tests/browser-self-leave.py'))['check_self_leave'](browser, url)
                 runpy.run_path(str(ROOT / 'tests/browser-cached-actions.py'))['check_cached_actions'](browser, url)

@@ -2392,6 +2392,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       : mode === "session" ? "开始协议登录" : mode === 'workspace' ? '开始加入工作区' : "开始获取全部 RT";
     elements.exportLoginPersonal.disabled = state.loginPersonalIds.length === 0;
     elements.exportLoginBusiness.disabled = state.loginBusinessIds.length === 0 || mode === "session";
+    updateLoginCopyActions();
     updatePushControls();
   }
 
@@ -2443,23 +2444,52 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
   }
 
   function setLoginRetryFromProgress(lines, workspaceMode, workspaceId = '') {
-    const failed = [...state.loginProgress.values()]
-      .filter(record => record.id && record.status === 'error' && isRetryableLoginFailure({
-        id: record.id,
-        terminalReason: record.terminalReason,
-        error: record.error || record.logs?.at(-1)?.message || '',
-      }))
-      .map(record => ({ id: String(record.id), email: String(record.email || '').trim() }))
-      .filter((item, index, rows) => rows.findIndex(other => other.id === item.id) === index);
-    state.loginRetry = failed.length
-      ? { ids: failed.map(item => item.id), accounts: failed, workspaceMode, workspaceId, requireNonPersonal: elements.loginRequireNonPersonal.checked, inputEmails: loginInputIdentity(lines) }
-      : null;
+    setLoginRetry([...state.loginProgress.values()].filter(record => record.status === 'error'), lines, workspaceMode, workspaceId);
+  }
+
+  function requiresEmailVerification(item) {
+    if (!item || item.ok || item.status === 'success') return false;
+    if (String(item.validationFailure?.reason || item.reason || '').startsWith('EMAIL_VERIFY_')) return true;
+    if (String(item.validationFailure?.code || item.code || '').startsWith('EMAIL_CODE_')) return true;
+    if (item.terminalReason === 'email_verification_required' || item.validationFailure?.code === 'EMAIL_VERIFICATION_REQUIRED'
+      || item.code === 'EMAIL_VERIFICATION_REQUIRED') return true;
+    // Older progress snapshots may retain only the final error or log line.
+    return [item.error, item.detail, item.message, item.logs?.at(-1)?.message].some(text =>
+      typeof text === 'string' && /\bEMAIL_(?:VERIFICATION_REQUIRED|CODE_[A-Z_]+)\b|上游仍要求邮箱验证|^需要邮箱验证(?:[：:]|$)/i.test(text));
+  }
+
+  function pruneEmailVerificationRetries(confirmed = new Set()) {
+    const retry = state.loginRetry;
+    if (!Array.isArray(retry?.accounts)) return false;
+    const accounts = retry.accounts.filter(item => !confirmed.has(String(item.id))
+      && state.monitorStopped[item.id] !== 'email_verification_required');
+    if (accounts.length === retry.accounts.length) return false;
+    state.loginRetry = accounts.length ? { ...retry, accounts, ids: accounts.map(item => String(item.id)) } : null;
     updateLoginExportActions();
+    return true;
+  }
+
+  function restoreEmailVerificationStops() {
+    // A previous release persisted just the IDs and email addresses in loginRetry.
+    // Recover the reason from either the summary or a completed event before a disconnect.
+    let changed = false;
+    const confirmed = new Set();
+    const results = state.loginLastResponse?.results;
+    for (const item of [...(Array.isArray(results) ? results : []), ...state.loginProgress.values()]) {
+      if (!item?.id || item.workspaceMode === 'action' || !requiresEmailVerification(item)) continue;
+      confirmed.add(String(item.id));
+      if (!state.monitorStopped[item.id] || state.monitorRetries[item.id]) {
+        markMonitorStopped(item.id, state.monitorStopped[item.id] || 'email_verification_required');
+        changed = true;
+      }
+    }
+    return pruneEmailVerificationRetries(confirmed) || changed;
   }
 
   function isRetryableLoginFailure(item = {}) {
     if (!item?.id || item.ok || item.terminalReason) return false;
-    const text = String(item.error || item.detail || item.healthLabel || item.message || '').toLowerCase();
+    if (requiresEmailVerification(item) || state.monitorStopped[item.id] === 'email_verification_required') return false;
+    const text = String(item.error || item.detail || item.healthLabel || item.message || item.logs?.at(-1)?.message || '').toLowerCase();
     return !/invalid[_ -]?(?:username|email|password)|incorrect|wrong password|password(?: is| was)? (?:invalid|incorrect|wrong|rejected)|密码.{0,16}(?:错误|不正确|无效|拒绝)|(?:invalid|incorrect|wrong)[_ -]?(?:otp|totp|mfa|2fa)|(?:otp|totp|mfa|2fa|验证码).{0,24}(?:错误|不正确|无效|拒绝)|account[_ -]?(?:deactivated|deleted|not[_ -]?found|banned|suspended|disabled|locked)|user[_ -]?(?:deleted|not[_ -]?found|banned|suspended|disabled)|account (?:has been |is )?(?:deleted|deactivated|banned|suspended|disabled|locked)|账号.{0,8}(?:停用|封禁|删除|不存在|冻结)|账户.{0,8}(?:删除|停用|不存在|封禁|冻结)/i.test(text);
   }
 
@@ -3019,7 +3049,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     }, { emptyMessage: '没有可推送的非 free 账号，已跳过自动推送。', upsert, signal });
   }
 
-  const monitorStopLabels = { account_unavailable: '账号已删除、停用或不存在', password_invalid: '密码错误', totp_invalid: '2FA 凭据错误', self_leave_pending: '自踢结果待确认', sessions_logged_out: '已主动退出全部会话，手动登录后恢复' };
+  const monitorStopLabels = { account_unavailable: '账号已删除、停用或不存在', password_invalid: '密码错误', totp_invalid: '2FA 凭据错误', email_verification_required: '需要邮箱验证', self_leave_pending: '自踢结果待确认', sessions_logged_out: '已主动退出全部会话，手动登录后恢复' };
 
   async function monitorLeaseRequest(accounts, owner, action = 'claim', signal) {
     const response = await fetch('/api/v2/accounts/monitor-lease', {
@@ -3047,7 +3077,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
   }
 
   function markMonitorStopped(id, reason) {
-    if (!monitorStopLabels[reason]) return;
+    if (!id || !monitorStopLabels[reason]) return;
     state.monitorStopped[id] = reason;
     delete state.monitorRetries[id];
   }
@@ -3195,13 +3225,14 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
             requireCurrentWorkspace(isCurrent);
             const onEvent = (name, data) => {
               const record = ensureLoginProgressRecord(data, accounts.findIndex(account => String(account.id) === String(data?.id)));
-              if (data.terminalReason) markMonitorStopped(data.id, data.terminalReason);
+              const reason = data.terminalReason || (name === 'account_done' && requiresEmailVerification(data) ? 'email_verification_required' : '');
+              if (reason) markMonitorStopped(data.id, reason);
               if (record && name === 'account_done') record.validationFailure = validationFailureFields(data).validationFailure;
-              if (record && data.terminalReason) record.terminalReason = data.terminalReason;
+              if (record && reason) record.terminalReason = reason;
               if (record && data.error) record.error = sanitizeLoginLog(data.error);
               if (name === 'account_start') appendLoginProgress(record, '定时测活发现失效，开始协议重登', { stage: 0, status: 'running' });
               if (name === 'account_done') appendLoginProgress(record, data.ok ? '定时重登完成'
-                : data.terminalReason ? `${monitorStopLabels[data.terminalReason]}，已停止自动重试`
+                : reason ? `${monitorStopLabels[reason]}，已停止自动重试`
                 : data.monitorBusy ? '账号由其他浏览器负责，本轮跳过' : '定时重登失败，稍后重试', { stage: data.ok ? 6 : 0, status: data.ok ? 'success' : 'error' });
             };
             const reloginIds = invalid.map(account => String(account.id));
@@ -3214,6 +3245,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
             state.loginLastRtKind = 'all';
             for (const row of pipelineResults) {
               if (row.terminalReason) markMonitorStopped(row.id, row.terminalReason);
+              else if (requiresEmailVerification(row)) markMonitorStopped(row.id, 'email_verification_required');
               if (row.monitorBusy) delete state.monitorRetries[row.id];
             }
             const successful = pipelineResults.filter(row => row.ok).map(row => String(row.id));
@@ -3241,6 +3273,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
           monitorBusy = false;
           if (monitorController === controller) monitorController = null;
           if (ownsWorkspace()) {
+            if (pruneEmailVerificationRetries()) persistBrowserWorkspace(true);
             disabled.forEach(({ node, disabled: wasDisabled }) => { node.disabled = wasDisabled; });
             updateLoginExportActions();
             elements.exportLoginSessions.disabled = state.loginSessionIds.length === 0;
@@ -3985,6 +4018,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
           });
         } else if (name === "account_done") {
           if (record) record.validationFailure = validationFailureFields(data).validationFailure;
+          if (requiresEmailVerification(data)) markMonitorStopped(data.id || record?.id, 'email_verification_required');
           if (record && data.terminalReason) record.terminalReason = data.terminalReason;
           if (record && data.error) record.error = sanitizeLoginLog(data.error);
           if (data.ok) {
@@ -3997,7 +4031,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
             appendLoginProgress(record, doneText, { stage: workspaceMode === "session" ? 4 : 6, status: "success" });
           } else {
             const hint = validationFailureHint(data);
-            appendLoginProgress(record, hint ? `${hint} [${data.validationFailure.code}]` : (data.error || "账号处理失败"), { status: "error", level: "error" });
+            appendLoginProgress(record, hint ? `${hint} [${data.validationFailure?.code || data.code}]` : (data.error || "账号处理失败"), { status: "error", level: "error" });
           }
         }
       });
@@ -4007,6 +4041,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       state.loginLastAccounts = [...accountById.values()];
       const results = pipeline.results || [];
       const successful = results.filter((item) => item.ok);
+      for (const item of results) if (requiresEmailVerification(item)) markMonitorStopped(item.id, 'email_verification_required');
       for (const item of successful) { delete state.monitorRetries[item.id]; delete state.monitorStopped[item.id]; }
       state.loginSessionIds = [...new Set([...previousSessionIds, ...results.filter((item) => item.sessionOk).map((item) => String(item.id))])];
       state.loginPersonalIds = [...new Set([...previousPersonalIds, ...results.filter((item) => item.personalOk).map((item) => String(item.id))])];
@@ -4022,7 +4057,9 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
         if (!isCurrent()) return;
       }
       const retryCount = Number(state.loginRetry?.ids?.length || 0);
-      setStatus(elements.loginStatus, `全部流程完成：成功 ${pipeline.success || 0}，失败 ${pipeline.failed || 0}，账号级并发 ${pipeline.concurrency || concurrency}。${retryCount ? `可再次点击“重试失败账号 (${retryCount})”。` : ''}`, pipeline.failed ? "error" : "ok");
+      const emailCount = results.filter(item => !item.ok && state.monitorStopped[item.id] === 'email_verification_required').length;
+      const emailNotice = emailCount ? `${emailCount} 个账号需要邮箱验证，已排除重试。` : '';
+      setStatus(elements.loginStatus, `全部流程完成：成功 ${pipeline.success || 0}，失败 ${pipeline.failed || 0}，账号级并发 ${pipeline.concurrency || concurrency}。${emailNotice}${retryCount ? `可再次点击“重试失败账号 (${retryCount})”。` : ''}`, pipeline.failed ? "error" : "ok");
       hideLoginModal();
       return;
    } catch (error) {
@@ -4058,7 +4095,24 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function retryableLoginAccountLines() {
+    const retryEmails = new Set((state.loginRetry?.accounts || [])
+      .map(item => String(item?.email || "").trim().toLowerCase())
+      .filter(Boolean));
+    const retryIds = new Set((state.loginRetry?.ids || []).map(String));
+    return String(elements.loginAccounts.value || "").split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => {
+        if (!line) return false;
+        const email = loginAccountEmail(line).toLowerCase();
+        if (retryEmails.has(email)) return true;
+        const record = state.loginProgress.get(email);
+        return Boolean(record?.id && retryIds.has(String(record.id)));
+      });
+  }
+
   function loginAccountLinesByStatus(status) {
+    if (status === "error") return retryableLoginAccountLines();
     return String(elements.loginAccounts.value || "").split(/\r?\n/)
       .map(line => line.trim())
       .filter(line => line && state.loginProgress.get(loginAccountEmail(line).toLowerCase())?.status === status);
@@ -4850,6 +4904,14 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       if (saved?.state) {
         for (const key of Object.keys(state)) if (Object.hasOwn(saved.state, key)) state[key] = saved.state[key];
         state.loginProgress = new Map(saved.state.loginProgress || []);
+        const retriesChanged = restoreEmailVerificationStops();
+        if (retriesChanged) {
+          const removed = (saved.state.loginRetry?.ids?.length || 0) - (state.loginRetry?.ids?.length || 0);
+          if (removed > 0) setStatus(elements.loginStatus, `已从重试名单移除 ${removed} 个需要邮箱验证的账号。请在官方页面完成验证后再手动登录。`);
+          saved.state.loginRetry = state.loginRetry;
+          saved.state.monitorStopped = state.monitorStopped;
+          saved.state.monitorRetries = state.monitorRetries;
+        }
         state.loginRenderFrame = 0;
         state.logoutInProgress = false;
         for (const record of state.loginProgress.values()) {
@@ -4874,7 +4936,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
         elements.exportLoginSessions.disabled = state.loginSessionIds.length === 0;
         updateLoginExportActions();
         renderPushResults();
-        if (stored.schemaVersion !== workspaceSchema.SCHEMA_VERSION
+        if (retriesChanged || stored.schemaVersion !== workspaceSchema.SCHEMA_VERSION
           || workspaceSchema.needsPushHistoryCompaction(stored.state?.pushOperations)
           || (stored.state?.pushOperations || []).some(operation => operation.items?.some(item => ['pending', 'inflight', 'running'].includes(item.status)))
           || (stored.state?.operationHistory || []).some(operation => ['pending', 'inflight', 'running'].includes(operation.status))) {

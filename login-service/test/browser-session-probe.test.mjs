@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { createApp } from '../src/app/create-app.js';
 import { registerBrowserSessionProbeRoute, registerProtocolPipelineRoutes } from '../src/api/routes/protocol-pipeline-routes.js';
 import { monitorCoordinator } from '../src/services/monitor-coordinator.js';
+import { validationError } from '../lib/validation-error.js';
 
 test('monitor probes Web Session and every OAuth workspace without mutating credentials', async () => {
   const account = { id: 'a', session_access_token: 'web', openai_access_token: 'personal', openai_account_id: 'personal',
@@ -81,6 +82,41 @@ test('monitor routes reject a second browser and terminal retries, while manual 
   fail = false;
   assert.equal((await post('protocol-login-pipeline')).ok, true);
   assert.equal((await post('monitor-lease', owner)).owned, true);
+});
+
+test('email verification stops retries in both SSE frames and future monitor runs until a successful manual login', async t => {
+  const app = createApp();
+  const account = { id: 'verify', email: 'verify@example.test', password: 'fixture', two_factor_secret: 'JBSWY3DPEHPK3PXP' };
+  const owner = '77777777-7777-4777-8777-777777777777';
+  let calls = 0;
+  registerProtocolPipelineRoutes(app, {
+    requireAdmin: (_req, _res, next) => next(), ensureDatabase: async () => {},
+    findAccountById: () => account, publicAccountView: ({ id }) => ({ id }),
+    getSessionReloginConcurrency: () => 1, protocolRequestNetwork: () => ({}),
+    runAllWorkspaceCodexAuthForAccount: async () => {
+      if (++calls === 1) throw validationError('EMAIL_VERIFICATION_REQUIRED');
+      return { ok: true, businessSuccess: 1 };
+    },
+  });
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { monitorCoordinator.record(account, ''); monitorCoordinator.release([account], owner); });
+  t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+  const post = options => fetch(`http://127.0.0.1:${server.address().port}/api/v2/accounts/protocol-login-pipeline`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids: [account.id], requireNonPersonal: true, ...options }),
+  });
+  const stream = await (await post({ stream: true })).text();
+  const frame = name => JSON.parse(stream.split(`event: ${name}\ndata: `)[1].split('\n')[0]);
+  for (const row of [frame('account_done'), frame('summary').results[0]]) {
+    assert.equal(row.validationFailure.code, 'EMAIL_VERIFICATION_REQUIRED');
+    assert.equal(row.terminalReason, 'email_verification_required');
+  }
+  assert.equal(monitorCoordinator.claim([account], owner)[0].terminalReason, 'email_verification_required');
+  assert.equal((await (await post({ monitorOwner: owner })).json()).results[0].skipped, true);
+  assert.equal(calls, 1);
+  assert.equal((await (await post({})).json()).results[0].ok, true);
+  assert.equal(monitorCoordinator.stopReason(account), '');
 });
 
 test('browser probe route selects request proxy, obeys server concurrency and never returns raw upstream data', async t => {
