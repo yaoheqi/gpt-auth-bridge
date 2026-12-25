@@ -5,6 +5,49 @@ import { checkSessionHealth, logoutAllSessions, withSessionTransport, probeBusin
 const account = { accessToken: 'fixture-access-token' };
 const usage = () => Response.json({ rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18000 } } });
 
+test('registration time selects the current account from accounts/check using explicit or token account ID', async () => {
+  const createdTime = '2026-11-24T15:16:33.670024Z';
+  const accessToken = `header.${Buffer.from(JSON.stringify({
+    'https://api.openai.com/auth': { chatgpt_account_id: 'selected' },
+  })).toString('base64url')}.signature`;
+  for (const fixture of [{ ...account, accountId: 'selected' }, { accessToken }]) {
+    const result = await checkSessionHealth(fixture, { includeRegistrationTime: true, fetchImpl: async (url, init) => {
+      if (url.endsWith('/usage')) return usage();
+      assert.ok(url.endsWith('/backend-api/accounts/check/v4-2023-04-27'));
+      assert.equal(init.headers['chatgpt-account-id'], 'selected');
+      return Response.json({ accounts: {
+        other: { account: { created_time: '2020-01-01T00:00:00Z' } },
+        selected: { account: { account_id: 'selected', created_time: createdTime } },
+      } });
+    } });
+    assert.equal(result.registrationTime, createdTime);
+    assert.equal(result.status, 200);
+  }
+});
+
+test('missing, invalid, ambiguous or failed registration lookup does not affect health', async () => {
+  for (const response of [
+    () => Response.json({ accounts: {} }),
+    () => Response.json({ accounts: { selected: { account: { created_time: 'invalid' } } } }),
+    () => Response.json({ accounts: { other: { account: { created_time: '2020-01-01T00:00:00Z' } } } }),
+    () => new Response('', { status: 403 }),
+    () => new Response('invalid json'),
+    () => { throw new Error('network failure'); },
+  ]) {
+    const result = await checkSessionHealth({ ...account, accountId: 'selected' }, {
+      includeRegistrationTime: true,
+      fetchImpl: async url => url.endsWith('/usage') ? usage() : response(),
+    });
+    assert.equal(result.registrationTime, null);
+    assert.equal(result.status, 200);
+  }
+  const result = await checkSessionHealth(account, { includeRegistrationTime: true, fetchImpl: async url => {
+    assert.ok(url.endsWith('/usage'));
+    return new Response('', { status: 401 });
+  } });
+  assert.equal(result.registrationTime, null);
+});
+
 test('business offer uses the selected transport and detected country without Plus trial requests', async () => {
   for (const country of ['US', 'DE', 'JP']) {
     const urls = [];

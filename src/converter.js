@@ -90,6 +90,7 @@ async function handleHealth(request, response) {
         ...options, includeUsage: body.includeUsage, includeDevices: body.includeDevices,
         includeBusinessOffer: body.includeBusinessOffer === true,
         includeResetCredits: body.includeResetCredits === true,
+        includeRegistrationTime: body.includeRegistrationTime === true,
       }), { signal }), { signal })) };
     }
   }));

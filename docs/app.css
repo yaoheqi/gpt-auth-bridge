@@ -1572,7 +1572,8 @@ textarea[readonly] {
 }
 
 .health-table { max-height: 280px; }
-.health-table table { min-width: 44rem; }
+.health-table table { min-width: 54rem; }
+.health-table .registration-time { white-space: nowrap; }
 
 .logout-progress {
   max-height: 150px;

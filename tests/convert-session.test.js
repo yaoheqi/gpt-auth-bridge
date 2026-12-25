@@ -638,10 +638,10 @@ function testCodexManagerAuthJsonPreservesRealRefreshAndMetadata() {
 async function testAutomaticHealthFilterAndDownloadScope() {
   const html = fs.readFileSync(path.join(__dirname, "..", "docs", "index.html"), "utf8");
   const healthHeader = html.match(/id="health-table"[\s\S]*?<\/thead>/)?.[0] || "";
-  assert.equal((healthHeader.match(/<th\b/g) || []).length, 8);
-  assert.match(healthHeader, /重置卡[\s\S]*优惠资格[\s\S]*在线设备/);
+  assert.equal((healthHeader.match(/<th\b/g) || []).length, 9);
+  assert.match(healthHeader, /注册时间[\s\S]*重置卡[\s\S]*优惠资格[\s\S]*在线设备/);
   assert.doesNotMatch(healthHeader, /零元试用|登录时间（最早 \/ 最近）/);
-  assert.match(html, /id="health-body"><tr><td colspan="8"/);
+  assert.match(html, /id="health-body"><tr><td colspan="9"/);
   const requests = [];
   const { elements } = loadPageScript({
     fetch: async (url, init) => {
@@ -653,7 +653,7 @@ async function testAutomaticHealthFilterAndDownloadScope() {
           return {
             concurrency: 30,
             results: [
-              { index: 0, status: 200, error: "", resetCreditCount: 3, deviceCount: 2,
+              { index: 0, status: 200, error: "", registrationTime: '2026-11-24T15:16:33.670024Z', resetCreditCount: 3, deviceCount: 2,
                 businessOffer: { eligible: true, monthlyAmount: 0, country: 'US', currency: 'USD', error: '' },
                 devices: [{ apps: ['Codex'], description: 'Computer', platform: 'windows', current: true,
                   location: '<script>city</script>', createdAt: 1700000000000, lastLoginAt: 1800000000000 }] },
@@ -683,10 +683,12 @@ async function testAutomaticHealthFilterAndDownloadScope() {
   assert.equal(JSON.parse(requests[0].init.body).concurrency, 5);
   assert.equal(JSON.parse(requests[0].init.body).includeDevices, true);
   assert.equal(JSON.parse(requests[0].init.body).includeResetCredits, true);
+  assert.equal(JSON.parse(requests[0].init.body).includeRegistrationTime, true);
   assert.equal(JSON.parse(requests[0].init.body).includeBusinessOffer, true);
   assert.equal(Object.hasOwn(JSON.parse(requests[0].init.body), 'includeTrial'), false);
   assert.doesNotMatch(elements.get("#health-body").innerHTML, /<script>/);
   assert.match(elements.get("#health-body").innerHTML, />2<\/button>/);
+  assert.match(elements.get("#health-body").innerHTML, /class="registration-time"[^>]*>2026\/11\/2[45]/);
   assert.match(elements.get("#health-body").innerHTML, /<td>3<\/td>\s*<td[^>]*>有资格<\/td>\s*<td[^>]*><button[^>]*class="device-count"/);
   assert.doesNotMatch(elements.get("#health-body").innerHTML, /零元试用|最早：|最近：/);
   elements.get("#health-body").listeners.click({ target: { closest: () => ({ dataset: { deviceIndex: '0' } }) } });

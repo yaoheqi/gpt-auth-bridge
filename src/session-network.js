@@ -2,7 +2,7 @@ import { resolveSessionProxy } from '../login-service/lib/proxy-config.js';
 import { createCurlCffiFetch } from '../login-service/lib/curl-cffi-fetch.js';
 import { extractErrorCode } from '../login-service/src/lib/auth-behavior-contract.js';
 import { readLogoutAllResponse } from '../login-service/src/services/logout-all-response.js';
-import { CHATGPT_CHECKOUT_PRICING_CONFIG_URL } from '../login-service/lib/openai-auth-urls.js';
+import { CHATGPT_ACCOUNTS_CHECK_URL, CHATGPT_CHECKOUT_PRICING_CONFIG_URL } from '../login-service/lib/openai-auth-urls.js';
 import { decodeJwtPayload } from '../login-service/lib/jwt-utils.js';
 
 // A single account operation keeps the same proxy, cookie transport and cleanup.
@@ -21,7 +21,7 @@ export async function withSessionTransport(run, { signal, pool, createFetch = cr
   }
 }
 
-export async function checkSessionHealth(account, { includeUsage = false, includeDevices = false, includeBusinessOffer = false, includeResetCredits = false, ...options } = {}) {
+export async function checkSessionHealth(account, { includeUsage = false, includeDevices = false, includeBusinessOffer = false, includeResetCredits = false, includeRegistrationTime = false, ...options } = {}) {
   const hasCookie = Boolean(account?.cookie || account?.cookies || account?.sessionCookie);
   const health = hasCookie ? await probeToken(account, options) : await probeUsage(account, options);
   const queryCredits = includeResetCredits && health.status === 200;
@@ -30,7 +30,8 @@ export async function checkSessionHealth(account, { includeUsage = false, includ
   const resetCreditCount = queryCredits ? (await probeResetCreditCount(account, options) ?? quota.resetCreditCount ?? null) : null;
   const devices = includeDevices && health.status === 200 ? await probeDevices(account, options) : null;
   const businessOffer = includeBusinessOffer && health.status === 200 ? await probeBusinessOffer(account, options) : null;
-  return { ...health, businessOffer, resetCreditCount, usage: usage?.usage || null, usageStatus: usage?.status ?? null, usageError: usage?.error || '',
+  const registrationTime = includeRegistrationTime && health.status === 200 ? await probeRegistrationTime(account, options) : null;
+  return { ...health, businessOffer, resetCreditCount, registrationTime, usage: usage?.usage || null, usageStatus: usage?.status ?? null, usageError: usage?.error || '',
     devices: devices?.devices ?? null,
     deviceCount: devices?.deviceCount ?? null, devicesStatus: devices?.status ?? null, devicesError: devices?.error || '' };
 }
@@ -41,6 +42,30 @@ const RESET_CREDITS_PATH = '/backend-api/wham/rate-limit-reset-credits';
 const SESSIONS_URL = "https://chatgpt.com/backend-api/accounts/sessions";
 const LOGOUT_ALL_URL = "https://chatgpt.com/backend-api/accounts/logout_all";
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128 Safari/537.36";
+
+async function probeRegistrationTime(account, { fetchImpl, signal }) {
+  signal?.throwIfAborted();
+  try {
+    const claims = decodeJwtPayload(account.accessToken);
+    const accountId = account.accountId || account.chatgptAccountId
+      || claims?.['https://api.openai.com/auth']?.chatgpt_account_id || claims?.chatgpt_account_id;
+    const response = await fetchImpl(CHATGPT_ACCOUNTS_CHECK_URL, {
+      headers: buildProbeHeaders({ ...account, accountId }, new URL(CHATGPT_ACCOUNTS_CHECK_URL).pathname),
+      signal: AbortSignal.any([AbortSignal.timeout(20_000), signal].filter(Boolean)),
+    });
+    if (!response.ok) { await response.body?.cancel(); return null; }
+    const payload = await response.json();
+    const accounts = payload?.accounts;
+    const selected = accountId
+      ? (accounts?.[accountId] || Object.values(accounts || {}).find(entry => entry?.account?.account_id === accountId))
+      : (Object.keys(accounts || {}).length === 1 ? Object.values(accounts)[0] : null);
+    const createdTime = selected?.account?.created_time;
+    return typeof createdTime === 'string' && Number.isFinite(Date.parse(createdTime)) ? createdTime : null;
+  } catch {
+    signal?.throwIfAborted();
+    return null;
+  }
+}
 
 function normalizeBusinessOffer(pricing) {
   const rawAmount = pricing?.currency_config?.business?.month?.amount;
