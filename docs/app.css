@@ -1571,9 +1571,41 @@ textarea[readonly] {
   font-weight: 700;
 }
 
-.health-table { max-height: 280px; }
-.health-table table { min-width: 54rem; }
-.health-table .registration-time { white-space: nowrap; }
+.health-table {
+  max-height: 360px;
+  scrollbar-gutter: stable;
+}
+
+.health-table table { min-width: 76rem; }
+.health-table th,
+.health-table td {
+  padding: 12px 14px;
+  line-height: 1.55;
+}
+
+.health-table th { white-space: nowrap; }
+.health-table td { overflow: hidden; }
+.health-table th:nth-child(1) { width: 9rem; }
+.health-table th:nth-child(2) { width: 12rem; }
+.health-table th:nth-child(3) { width: 9rem; }
+.health-table th:nth-child(4),
+.health-table th:nth-child(5) { width: 9rem; }
+.health-table th:nth-child(6) { width: 12rem; }
+.health-table th:nth-child(7) { width: 5rem; }
+.health-table th:nth-child(8) { width: 6rem; }
+.health-table th:nth-child(9) { width: 5rem; }
+
+.health-table .registration-time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.health-table td:nth-child(4),
+.health-table td:nth-child(5) { overflow-wrap: anywhere; }
+.health-table th:nth-child(7),
+.health-table td:nth-child(7),
+.health-table th:nth-child(9),
+.health-table td:nth-child(9) { text-align: center; }
 
 .logout-progress {
   max-height: 150px;
