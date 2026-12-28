@@ -9,6 +9,7 @@ export function registerSystemRoutes(app, {
   isShuttingDown = () => false,
   metrics,
   workerStats,
+  releaseId = process.env.APP_RELEASE_ID,
 }) {
   // Mounted behind the application's administrator authentication middleware.
   app.get('/api/system/metrics', (_req, res) => res.json({
@@ -26,7 +27,8 @@ export function registerSystemRoutes(app, {
       for (const [name, check] of Object.entries(readiness)) {
         checks[name] = await (typeof check === 'function' ? check() : check);
       }
-      res.json({ ok: true, service: 'email-server', checks: Object.keys(checks) });
+      res.json({ ok: true, service: 'email-server', checks: Object.keys(checks),
+        ...(releaseId ? { release: releaseId } : {}) });
     } catch (error) {
       res.status(503).json({ ok: false, service: 'email-server', error: error instanceof Error ? error.message : String(error) });
     }

@@ -19,10 +19,15 @@ export function createRuntimeDependencyCheck({ env = process.env, run = execute,
           });
           const result = JSON.parse(stdout);
           if (!result.chromium || !result.curl_cffi || !result.playwright) throw new Error('Incomplete runtime check');
+          // Dependencies are fixed for this process. Repeated /api/ready probes
+          // must not launch and tear down Chromium once a minute.
           return result;
         } catch {
+          // A failed startup check may recover; share the rejected promise
+          // until the retry window expires, without caching failure forever.
+          expires = now() + cacheMs;
           throw new Error('Python/curl_cffi/Chromium 自检失败，请运行 npm run check:runtime 并按 README 安装依赖');
-        } finally { expires = now() + cacheMs; }
+        }
       });
     }
     return pending;

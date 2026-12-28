@@ -11,6 +11,7 @@ import { createRuntimeDependencyCheck } from '../login-service/src/services/runt
 import { createOperationalMetrics } from '../login-service/src/services/operational-metrics.js';
 import { createApp } from '../login-service/src/app/create-app.js';
 import { startServer } from '../login-service/src/start-server.js';
+import { registerSystemRoutes } from '../login-service/src/api/system-routes.js';
 import { CurlCffiWorkerPool } from '../login-service/lib/curl-cffi-fetch.js';
 
 const execute = promisify(execFile);
@@ -51,6 +52,38 @@ test('dependency checks share in-flight work, cache failures and recover after e
   fail = false;
   assert.equal((await check()).chromium, true);
   assert.equal(calls, 2);
+});
+
+test('successful readiness checks do not relaunch Chromium on later health probes', async () => {
+  let calls = 0;
+  let timestamp = 0;
+  const check = createRuntimeDependencyCheck({ now: () => timestamp, run: async () => {
+    calls++;
+    return { stdout: JSON.stringify({ chromium: true, curl_cffi: 'fixture', playwright: 'fixture' }) };
+  } });
+  await Promise.all([check(), check()]);
+  for (const elapsed of [60_001, 3_600_000, 86_400_000]) {
+    timestamp = elapsed;
+    assert.equal((await check()).chromium, true);
+  }
+  assert.equal(calls, 1, 'a successful full browser self-check belongs to this process lifetime');
+});
+
+test('readiness identifies the release and still rejects a failed live check', async () => {
+  const app = createApp();
+  let healthy = true;
+  registerSystemRoutes(app, { releaseId: 'fixture-release', readiness: {
+    repository: () => { if (!healthy) throw new Error('repository unavailable'); },
+  } });
+  const runtime = await startServer({ app, port: 0, installSignalHandlers: false });
+  try {
+    const url = `http://127.0.0.1:${runtime.server.address().port}/api/ready`;
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).release, 'fixture-release');
+    healthy = false;
+    assert.equal((await fetch(url)).status, 503);
+  } finally { await runtime.close(); }
 });
 
 test('operational metrics count each request once and retain no user fields', () => {
