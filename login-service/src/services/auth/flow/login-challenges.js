@@ -156,6 +156,8 @@ export function createLoginChallengeMethods({
       const logged = new Set();
       const observationLabels = {
         no_mail: '接码接口暂未返回邮件，继续等待',
+        non_login_mail: '已忽略非登录验证邮件，继续等待新的登录验证码',
+        invalid_code: '已忽略不符合六位数字格式的验证码，继续等待新的登录验证码',
         baseline_message: '已排除登录前的旧邮件，继续等待新邮件',
         older_message: '已排除早于登录前记录的旧邮件，继续等待',
         baseline_code: '已排除登录前已存在的验证码，继续等待',

@@ -44,15 +44,31 @@ export function decodeEmailCodeResponse(data, email) {
       || Array.isArray(data) || typeof data.success !== 'boolean' ? 'EMAIL_API_SHAPE' : 'EMAIL_API_MAILBOX' });
   }
   if (!data.success) return { code: '', linkOnly: false };
+  // A healthy inbox API may extract numbers from invitations or invoices.
+  // Those are not login failures and must never reach the OTP endpoint.
+  const subject = typeof data.subject === 'string' ? data.subject.trim() : '';
+  const unrelatedSubject = subject && (
+    /invit(?:e[ds]?|ation)|invoice|receipt|邀请|邀請|账单|帳單|收据|收據/i.test(subject)
+    || !/log[\s-]?in|sign[\s-]?in|verification|verify|one[\s-]?time|验证码|驗證碼|登录|登入|登錄/i.test(subject));
+  if (unrelatedSubject) return { code: '', linkOnly: false, ignoredReason: 'non_login_mail' };
+  if ((data.code == null || data.code === '') && typeof data.login_url === 'string' && data.login_url) {
+    return { code: '', linkOnly: true };
+  }
+  if (!['string', 'number'].includes(typeof data.code)) {
+    throw validationError('EMAIL_CODE_API_INVALID', { reason: 'EMAIL_API_CODE' });
+  }
   const code = String(data.code || '').trim();
+  if (!code && typeof data.login_url === 'string' && data.login_url) return { code: '', linkOnly: true };
+  if (data.type && data.type !== 'code') return { code: '', linkOnly: false, ignoredReason: 'non_login_mail' };
   if (/^\d{6}$/.test(code)) return { code, linkOnly: false,
     // Compare provider wall-clock strings only to each other; no guessed timezone.
     ...(typeof data.received_at === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(data.received_at)
       ? { receivedAt: data.received_at } : {}),
     ...(typeof data.message_id === 'string' && data.message_id.trim() && data.message_id.length <= 512
       ? { messageId: data.message_id.trim() } : {}) };
-  if (!code && typeof data.login_url === 'string' && data.login_url) return { code: '', linkOnly: true };
-  throw validationError('EMAIL_CODE_API_INVALID', { reason: 'EMAIL_API_CODE' });
+  // Do not pad short codes, scrape text, or attach unrelated message metadata
+  // to the freshness baseline. Keep waiting within the original deadline.
+  return { code: '', linkOnly: false, ignoredReason: 'invalid_code' };
 }
 
 export async function readEmailCodeApi(url, email, { signal = requestSignal() } = {}) {
@@ -108,7 +124,8 @@ export async function waitForEmailCode(url, email, {
       const alreadySubmitted = result.code && submittedCodes.has(result.code);
       const accepted = result.code && !baselineMessage && !olderMessage && !alreadySubmitted
         && (!excluded.has(result.code) || newMessage);
-      const kind = !result.code ? 'no_mail' : alreadySubmitted ? 'already_submitted'
+      const kind = !result.code ? (['non_login_mail', 'invalid_code'].includes(result.ignoredReason)
+        ? result.ignoredReason : 'no_mail') : alreadySubmitted ? 'already_submitted'
         : baselineMessage ? 'baseline_message' : olderMessage ? 'older_message'
           : !accepted ? 'baseline_code' : newMessage ? 'new_message' : 'unseen_code';
       // No message IDs, raw dates, codes or API data enter diagnostics.

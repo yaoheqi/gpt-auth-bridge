@@ -13,6 +13,77 @@ test('email API recognizes no mail, rejects wrong mailbox and never extracts num
   assert.throws(() => decodeEmailCodeResponse({ success: true, email: 'other@example.test', code: '012345' }, email), { code: 'EMAIL_CODE_API_INVALID' });
   assert.throws(() => decodeEmailCodeResponse({ success: true, email, message: 'code 012345' }, email), { code: 'EMAIL_CODE_API_INVALID' });
   assert.equal(decodeEmailCodeResponse({ success: true, email, code: '', login_url: 'https://example.test/' }, email).linkOnly, true);
+  assert.equal(decodeEmailCodeResponse({ success: true, email, login_url: 'https://example.test/' }, email).linkOnly, true);
+});
+
+test('invitation and unrelated mail are ignored even when the provider extracts six digits', () => {
+  for (const code of ['1124', '123456', '']) {
+    const result = decodeEmailCodeResponse({ success: true, email, code, type: 'code',
+      subject: 'Reminder: Example Person has invited you to ChatGPT Business',
+      received_at: '2026-12-27 23:33:40', message_id: 'fixture-invitation' }, email);
+    assert.deepEqual(result, { code: '', linkOnly: false, ignoredReason: 'non_login_mail' });
+  }
+  assert.equal(decodeEmailCodeResponse({ success: true, email, code: '123456',
+    subject: 'Invoice 123456 for your subscription' }, email).ignoredReason, 'non_login_mail');
+  assert.equal(decodeEmailCodeResponse({ success: true, email, code: '123456',
+    subject: 'Your temporary ChatGPT login code', type: 'invitation' }, email).ignoredReason, 'non_login_mail');
+});
+
+test('login mail must contain exactly six digits without padding or extracting from text', () => {
+  for (const code of ['1124', '1234567', 'code 123456', '']) {
+    assert.deepEqual(decodeEmailCodeResponse({ success: true, email, code, type: 'code',
+      subject: 'Your temporary ChatGPT login code' }, email),
+    { code: '', linkOnly: false, ignoredReason: 'invalid_code' });
+  }
+  for (const subject of ['Your temporary ChatGPT login code', 'Your OpenAI verification code',
+    '您的 ChatGPT 登录验证码']) {
+    assert.equal(decodeEmailCodeResponse({ success: true, email, code: '012345', subject }, email).code, '012345');
+  }
+  assert.equal(decodeEmailCodeResponse({ success: true, email, code: '012345' }, email).code, '012345');
+  assert.throws(() => decodeEmailCodeResponse({ success: true, email: 'other@example.test',
+    code: '1124', subject: 'Invitation' }, email), { reason: 'EMAIL_API_MAILBOX' });
+  assert.throws(() => decodeEmailCodeResponse({ success: true, email, code: {} }, email),
+    { code: 'EMAIL_CODE_API_INVALID' });
+});
+
+test('irrelevant mail does not block baseline preparation and only fresh login code is submitted', async () => {
+  const invitation = { success: true, email, code: '1124', type: 'code',
+    subject: 'Reminder: Example Person has invited you to ChatGPT Business',
+    received_at: '2026-12-27 23:33:40', message_id: 'fixture-invitation' };
+  const rows = [invitation, invitation, { ...invitation, code: '123456' },
+    { success: true, email, code: '222222', type: 'code', subject: 'Your temporary ChatGPT login code',
+      received_at: '2026-12-27 23:34:00', message_id: 'fixture-login' }];
+  let reads = 0;
+  const logs = [], requests = [];
+  const flow = { ...createLoginChallengeMethods({
+    readEmailCodeApi: async () => decodeEmailCodeResponse(rows[reads++], email),
+    waitForEmailCode: (url, mailbox, options) => waitForEmailCode(url, mailbox,
+      { ...options, sleep: async () => {} }),
+  }), account: { email, email_code_api_url: api }, log: text => logs.push(text),
+    browserHeaders: value => value, assertSupportedAuthStep() {},
+    fetch: async (url, init) => {
+      requests.push({ url, body: JSON.parse(init.body) });
+      return Response.json({ continue_url: '/sign-in-with-chatgpt/codex/consent' });
+    } };
+  await flow.prepareEmailCodeInbox();
+  assert.equal(flow.emailCodeBaselineReady, true);
+  assert.equal(flow.emailCodeBaselineReceivedAt, '');
+  const result = await flow.emailCodeVerify({});
+  assert.match(result.continueUrl, /consent$/);
+  assert.equal(reads, 4);
+  assert.deepEqual(requests, [{ url: AUTH_EMAIL_OTP_VALIDATE_URL, body: { code: '222222' } }]);
+  assert.match(logs.join(' '), /已忽略非登录验证邮件/);
+  assert.doesNotMatch(logs.join(' '), /1124|123456|222222|fixture-invitation|Example Person|fixture-private/);
+});
+
+test('only irrelevant mail times out rather than declaring the API invalid', async () => {
+  const observations = [];
+  await assert.rejects(waitForEmailCode(api, email, { timeoutMs: 25, intervalMs: 2,
+    read: async () => decodeEmailCodeResponse({ success: true, email, code: '1124',
+      subject: 'Business invitation' }, email), onObservation: row => observations.push(row) }),
+  { code: 'EMAIL_CODE_TIMEOUT' });
+  assert.ok(observations.length);
+  assert.ok(observations.every(row => row.kind === 'non_login_mail'));
 });
 
 test('email polling skips old codes, waits for new mail, and stops on cancellation and timeout', async () => {
