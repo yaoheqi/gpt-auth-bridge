@@ -35,17 +35,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t gpt-auth-bridge-check .
-      - name: Verify read-only container and runtime dependencies
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify image init and Docker init both reap browser children
         shell: bash
         run: |
-          docker run -d --name app-check --read-only --tmpfs /tmp:rw,size=256m,mode=1777 \
-            --cap-drop ALL --security-opt no-new-privileges --init \
-            -e APP_PROXY_POOL= -e OPENAI_PROXY_URL= -p 127.0.0.1:14173:4173 gpt-auth-bridge-check
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent --max-time 5 http://127.0.0.1:14173/api/ready; then exit 0; fi
-            sleep 2
+          set -euo pipefail
+          for mode in image docker; do
+            init_args=()
+            if [ "$mode" = docker ]; then init_args=(--init); fi
+            docker run -d --name app-check --read-only --tmpfs /tmp:rw,size=512m,mode=1777 \
+              --cap-drop ALL --security-opt no-new-privileges "${init_args[@]}" \
+              --memory 2g --cpus 2 --pids-limit 2048 \
+              -e BROWSER_RESIDENT_COUNT=1 -e TASK_CONCURRENCY=2 \
+              -e APP_PROXY_POOL= -e OPENAI_PROXY_URL= -e APP_RELEASE_ID=ci-check \
+              -p 127.0.0.1:14173:4173 gpt-auth-bridge-check
+            ready=false
+            for attempt in $(seq 1 60); do
+              if curl --fail --silent --max-time 5 http://127.0.0.1:14173/api/ready; then
+                ready=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" != true ]; then docker logs app-check; exit 1; fi
+            for attempt in 1 2 3; do
+              docker exec app-check python3 /app/login-service/scripts/check_runtime.py
+            done
+            python3 scripts/container_process_check.py app-check
+            docker stop --timeout 30 app-check
+            docker rm app-check
           done
-          docker logs app-check
-          exit 1
       - if: always()
         run: docker rm -f app-check
