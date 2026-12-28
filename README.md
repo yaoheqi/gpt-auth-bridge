@@ -233,7 +233,11 @@ npm audit --omit=dev --registry=https://registry.npmjs.org
 
 Compose 只运行一个应用容器，不挂载持久化数据卷；临时浏览器目录使用 `/tmp` 内存挂载，并禁用容器日志落盘。
 
-Python 直接和传递依赖均固定版本；Docker 基础镜像固定版本与摘要。升级依赖时同步更新锁文件并运行网络、浏览器回归测试。Compose 默认限制 6 GiB 内存、4 个 CPU，可通过 `APP_MEMORY_LIMIT`、`APP_CPU_LIMIT` 调整。
+Python 直接和传递依赖均固定版本；Docker 基础镜像固定版本与摘要。升级依赖时同步更新锁文件并运行网络、浏览器回归测试。Compose 默认限制 6 GiB 内存、4 个 CPU、2048 个进程/线程，可通过 `APP_MEMORY_LIMIT`、`APP_CPU_LIMIT`、`APP_PIDS_LIMIT` 调整。这些变量由 Compose 转换成 Docker 限制；仅使用 `docker run -e APP_PIDS_LIMIT=...` 不会限制进程数。
+
+镜像内置 Tini 子进程回收器，Compose 同时保留 `init: true`。手动使用 `docker run` 时仍应传入 `--init`，不要覆盖镜像的入口程序。Chromium/Crashpad 退出后留下的孤儿进程需要 init 回收；直接将 Node 作为容器 PID 1 会导致僵尸进程积累。CI 分别验证镜像独立启动及 Docker `--init` 启动，并在真实浏览器自检后验证孤儿进程回收。
+
+`/api/ready` 在本次服务进程首次检查依赖时运行完整 Chromium 自检；成功结果保留到进程退出，失败结果缓存 60 秒后允许重试。其他就绪检查仍逐次执行。需要重新运行完整依赖自检时，使用 `npm run check:runtime`，或在容器中执行 `python3 /app/login-service/scripts/check_runtime.py`。
 
 ```sh
 docker network create sub2api_sub2api-network  # 网络不存在时执行
@@ -242,4 +246,38 @@ docker compose -f compose.prod.yaml up -d --build --remove-orphans
 
 Compose 的默认入口为 `http://127.0.0.1:14173`。使用版本化发布或反向代理时，先核对当前部署目录、端口覆盖配置和代理的实际目标。切换后通过用户访问的域名检查 `/api/ready`，并将该域名返回的 `/app.js` 解压后与发布包中的 `docs/app.js` 比对 SHA-256，确认用户拿到新版本。
 
-从旧版本升级时停止旧容器，并清理旧 runtime 目录及仅供本项目使用的旧数据卷。新版本不会加载或自动删除其他部署的旧数据卷。反向代理应关闭请求体、响应体及账号数据日志。
+### Caddy 版本化发布
+
+使用受版本控制的 `scripts/deploy-release.py`，不要复制 `runtime/` 下的历史临时发布脚本，也不要另写省略 `--init`、资源限制或旧实例停用步骤的 `docker run` 命令。该入口在 Linux Docker 主机执行，要求：
+
+- 新源码放在 `ROOT/releases/RELEASE/`，包含本仓库的 Dockerfile、Compose、scripts、docs 和应用源码；`ROOT/current` 是指向旧版本的符号链接。
+- 明确指定受限权限的服务器环境文件、旧端口和未占用的新端口。环境文件应包含当前需要保留的业务配置与资源上限；不会自动复制旧容器环境。
+- Caddy 容器将指定的 Caddyfile 挂载到 `/etc/caddy/Caddyfile`，管理接口仅在本机可访问。脚本同时检查文件和运行中的代理配置。
+
+以下是参数示例，版本名和端口需按实际发布调整：
+
+```sh
+python3 /opt/gpt-auth-bridge/releases/release-id/scripts/deploy-release.py \
+  --release-dir /opt/gpt-auth-bridge/releases/release-id \
+  --env-file /opt/gpt-auth-bridge/production.env \
+  --previous-port 9205 --port 9206 \
+  --public-url https://sub2.example.com
+```
+
+流程会从 `compose.prod.yaml` 生成权限为 `0600` 的发布配置，构建新镜像并在独立端口启动。它验证 Docker 实际 `Init`、内存/CPU/PID 限制、健康状态、20 个孤儿进程的回收，以及页面文件的 SHA-256。随后验证并重载 Caddy，检查公网 `/api/ready` 返回的 `release` 标识和页面文件，防止把旧版本的健康响应当成发布成功。
+
+切换后，最多等待 300 秒让旧实例的请求、任务和浏览器队列清空，再更新 `current` 并关闭旧实例的自动重启、停止容器。`--drain-timeout` 可调整等待上限。流量切换或排空验证失败会先恢复旧路由，再停用候选容器；回滚失败时保留两个实例并报告错误。发现不明归属的运行中旧容器会在发布前退出，避免误停其他工作负载。
+
+新版本已提交但旧实例停用失败时，命令会返回失败且保留新版本服务；用相同参数加 `--resume-cleanup` 继续验证和收尾。停止的旧容器和源码保留供回滚，不会自动删除数据或镜像。部署记录在版本目录的 `deployment.json`，解析后的 `compose.release.json` 可能包含凭据，不得提交到 Git 或公开分享。发布锁防止此脚本并行切换，同一服务的其他发布工具也必须遵守该锁或停用。
+
+隔离的测试环境可通过 `--project` 使用不同的容器/镜像命名空间，并通过 `--caddy-container`、`--caddyfile`、`--caddy-admin` 指定独立代理；勿与生产环境复用端口、目录或命名空间。
+
+发布事务的回归测试包含在 `npm test` 中。Linux Docker 主机还可运行真实演练（先准备应用与 Caddy 镜像）：
+
+```sh
+python3 tests/deployment-smoke.py --image gpt-auth-bridge:local --caddy-image caddy:local
+```
+
+演练使用随机容器名称、临时目录和独立代理端口，覆盖两种 init 启动方式、发布成功、旧实例停用、收尾重试，以及公网文件校验失败后的回滚。结束后删除本次创建的测试容器和网络，失败时保留临时目录中的诊断日志。
+
+从旧版本迁移数据时仅清理本项目明确不再使用的 runtime 目录及旧数据卷。新版本不会加载或自动删除其他部署的旧数据卷。反向代理应关闭请求体、响应体及账号数据日志。

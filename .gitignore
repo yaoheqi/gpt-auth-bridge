@@ -87,3 +87,9 @@ Desktop.ini
 /verifyserver.py
 /wait2.py
 /waitv.py
+
+# Resolved release configuration can contain server-side credentials.
+compose.release.json
+deployment.json
+Caddyfile.candidate
+Caddyfile.previous
