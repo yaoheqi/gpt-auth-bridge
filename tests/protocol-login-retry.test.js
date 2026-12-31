@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
+import { validationFailureFields } from '../docs/validation-failure.js';
 
 const source = readFileSync(new URL('../docs/app.js', import.meta.url), 'utf8');
 
@@ -24,8 +25,9 @@ function harness() {
   };
   const context = vm.createContext({
     state,
+    validationFailureFields,
     elements,
-    monitorStopLabels: { email_verification_required: '需要邮箱验证' },
+    monitorStopLabels: { email_verification_required: '需要邮箱验证', validation_stopped: '认证流程已停止' },
     loginInputIdentity: lines => lines.map(line => line.split('----')[0].toLowerCase()).sort(),
     updateLoginExportActions: () => {},
   });
@@ -53,6 +55,24 @@ test('protocol login retry list excludes email verification but retains transien
   assert.deepEqual(Array.from(state.loginRetry.ids), ['network']);
 });
 
+test('typed non-retryable MFA/reset failures stay out of retry selection, including legacy logs and restored state', () => {
+  for (const extra of [
+    { validationFailure: { code: 'MFA_VERIFICATION_FAILED', retryable: false } },
+    { retryable: false }, { code: 'MFA_VERIFICATION_FAILED' },
+    { logs: [{ message: '2FA 验证流程未完成（HTTP 403） [MFA_VERIFICATION_FAILED]' }] },
+    { totpResetPending: { phase: 'activation_unknown' } },
+  ]) {
+    const { state, context } = harness();
+    context.setLoginRetry([{ id: 'blocked', ...extra }, { id: 'network', error: 'network timeout' }], [], 'all');
+    assert.deepEqual(Array.from(state.loginRetry.ids), ['network']);
+  }
+  const { state, context } = harness();
+  state.loginRetry = { accounts: [{ id: 'blocked' }, { id: 'network' }], ids: ['blocked', 'network'] };
+  state.loginLastResponse = { results: [{ id: 'blocked', validationFailure: {
+    code: 'MFA_VERIFICATION_FAILED', retryable: false } }] };
+  context.restoreEmailVerificationStops();
+  assert.deepEqual(Array.from(state.loginRetry.ids), ['network']);
+});
 test('all email-code failures are excluded from current and restored retry selection', () => {
   for (const code of ['EMAIL_CODE_API_UNAVAILABLE', 'EMAIL_CODE_API_INVALID', 'EMAIL_CODE_TIMEOUT',
     'EMAIL_CODE_LINK_ONLY', 'EMAIL_CODE_REJECTED']) {
@@ -108,7 +128,7 @@ test('older progress errors and top-level codes are excluded without treating ot
     assert.equal(state.loginRetry, null);
   }
   assert.equal(context.isRetryableLoginFailure({ id: 'network', error: '邮箱验证请求连接超时' }), true);
-  assert.equal(context.isRetryableLoginFailure({ id: 'network', validationFailure: { code: 'VALIDATION_TIMEOUT' } }), true);
+  assert.equal(context.isRetryableLoginFailure({ id: 'validation', validationFailure: { code: 'VALIDATION_TIMEOUT' } }), false);
 });
 
 test('restored all-verification queue is removed once, including scheduled retries, without losing failures', () => {

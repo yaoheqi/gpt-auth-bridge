@@ -84,7 +84,12 @@ test('monitor routes reject a second browser and terminal retries, while manual 
   assert.equal((await post('monitor-lease', owner)).owned, true);
 });
 
-test('email verification stops retries in both SSE frames and future monitor runs until a successful manual login', async t => {
+for (const [failureCode, terminalReason] of [
+  ['EMAIL_VERIFICATION_REQUIRED', 'email_verification_required'],
+  ['MFA_VERIFICATION_FAILED', 'validation_stopped'],
+  ['ACCOUNT_DEACTIVATED', 'account_unavailable'],
+]) {
+test(`${failureCode} stops retries in SSE and future monitor runs until a successful manual login`, async t => {
   const app = createApp();
   const account = { id: 'verify', email: 'verify@example.test', password: 'fixture', two_factor_secret: 'JBSWY3DPEHPK3PXP' };
   const owner = '77777777-7777-4777-8777-777777777777';
@@ -94,7 +99,7 @@ test('email verification stops retries in both SSE frames and future monitor run
     findAccountById: () => account, publicAccountView: ({ id }) => ({ id }),
     getSessionReloginConcurrency: () => 1, protocolRequestNetwork: () => ({}),
     runAllWorkspaceCodexAuthForAccount: async () => {
-      if (++calls === 1) throw validationError('EMAIL_VERIFICATION_REQUIRED');
+      if (++calls === 1) throw validationError(failureCode);
       return { ok: true, businessSuccess: 1 };
     },
   });
@@ -109,15 +114,16 @@ test('email verification stops retries in both SSE frames and future monitor run
   const stream = await (await post({ stream: true })).text();
   const frame = name => JSON.parse(stream.split(`event: ${name}\ndata: `)[1].split('\n')[0]);
   for (const row of [frame('account_done'), frame('summary').results[0]]) {
-    assert.equal(row.validationFailure.code, 'EMAIL_VERIFICATION_REQUIRED');
-    assert.equal(row.terminalReason, 'email_verification_required');
+    assert.equal(row.validationFailure.code, failureCode);
+    assert.equal(row.terminalReason, terminalReason);
   }
-  assert.equal(monitorCoordinator.claim([account], owner)[0].terminalReason, 'email_verification_required');
+  assert.equal(monitorCoordinator.claim([account], owner)[0].terminalReason, terminalReason);
   assert.equal((await (await post({ monitorOwner: owner })).json()).results[0].skipped, true);
   assert.equal(calls, 1);
   assert.equal((await (await post({})).json()).results[0].ok, true);
   assert.equal(monitorCoordinator.stopReason(account), '');
 });
+}
 
 test('browser probe route selects request proxy, obeys server concurrency and never returns raw upstream data', async t => {
   const app = createApp();

@@ -88,7 +88,7 @@ export function createMonitorCoordinator({ now = Date.now, ttlMs = 180_000, term
     record(account, reason) {
       const key = versionFor(account);
       if (!reason) { terminal.delete(key); return; }
-      if (!['account_unavailable', 'password_invalid', 'totp_invalid', 'email_verification_required', 'sessions_logged_out'].includes(reason)) return;
+      if (!['account_unavailable', 'password_invalid', 'totp_invalid', 'email_verification_required', 'sessions_logged_out', 'validation_stopped'].includes(reason)) return;
       sweep();
       if (terminal.size >= maxEntries) terminal.delete(terminal.keys().next().value);
       terminal.set(key, { reason, until: now() + terminalTtlMs });

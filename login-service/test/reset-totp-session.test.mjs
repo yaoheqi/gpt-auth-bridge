@@ -5,8 +5,43 @@ import { createMonitorCoordinator } from '../src/services/monitor-coordinator.js
 import { resolveAccountLoginMethod } from '../src/domain/accounts/account-domain.js';
 import { normalizeTotpSecret, validateTotpSecret } from '../lib/totp.js';
 import { createTotpService } from '../src/services/auth/totp-service.js';
+import { validationError } from '../lib/validation-error.js';
 
 const newSecret = 'KRSXG5DSNFXGOIDB';
+
+test('failed reset preparation preserves terminal MFA/account classification without mutating 2FA', async () => {
+  for (const code of ['MFA_VERIFICATION_FAILED', 'ACCOUNT_DEACTIVATED']) {
+    const account = { id: 'reset-blocked', email: 'fixture@example.test', password: 'fixture-password',
+      two_factor_secret: 'JBSWY3DPEHPK3PXP' };
+    let logins = 0, disposed = 0;
+    const events = [];
+    const run = createTotpService({
+      nowIso: () => new Date().toISOString(), durationMs: () => 1,
+      monitorCoordinator: createMonitorCoordinator(), findAccountById: () => account,
+      accountRequestNetwork: () => ({}),
+      accountRepository: { updateById: async (_id, patch) => Object.assign(account, patch) },
+      OpenAIJsonAuthFlow: class {
+        async dispose() { disposed++; }
+      },
+      withCachedWebSession: async () => {
+        logins++;
+        throw validationError(code, { reason: code === 'ACCOUNT_DEACTIVATED' ? 'MFA_VERIFY_ACCOUNT' : 'MFA_VERIFY_INVALID',
+          httpStatus: 403, stage: 'mfa_submit' });
+      },
+    }).runResetTotpForAccount;
+    const result = await run(account, { action: 'prepare', onAccountDone: row => events.push(row) });
+    assert.equal(result.ok, false);
+    assert.equal(result.validationFailure.code, code);
+    assert.equal(result.validationFailure.retryable, false);
+    assert.equal(result.validationFailure.httpStatus, 403);
+    assert.equal(result.phase, 'failed');
+    assert.equal(account.two_factor_secret, 'JBSWY3DPEHPK3PXP');
+    assert.equal(account.totp_reset_pending, null);
+    assert.equal(events[0].validationFailure.code, code);
+    assert.equal(logins, 1);
+    assert.equal(disposed, 1);
+  }
+});
 
 test('reset persists the new secret, same Session and updated cookies for a subsequent logout without another login', async () => {
   for (const cached of [true, false]) {

@@ -2489,7 +2489,15 @@ import { createManualEmailInputs } from './manual-email-input.js';
     const confirmed = new Set();
     const results = state.loginLastResponse?.results;
     for (const item of [...(Array.isArray(results) ? results : []), ...state.loginProgress.values()]) {
-      if (!item?.id || item.workspaceMode === 'action' || !requiresEmailVerification(item)) continue;
+      if (!item?.id || item.workspaceMode === 'action') continue;
+      if (!item.ok && !isRetryableLoginFailure(item)) {
+        confirmed.add(String(item.id));
+        if (item.validationFailure?.retryable === false && !requiresEmailVerification(item)) {
+          markMonitorStopped(item.id, item.validationFailure.code === 'ACCOUNT_DEACTIVATED'
+            ? 'account_unavailable' : 'validation_stopped');
+        }
+      }
+      if (!requiresEmailVerification(item)) continue;
       confirmed.add(String(item.id));
       if (!state.monitorStopped[item.id] || state.monitorRetries[item.id]) {
         markMonitorStopped(item.id, state.monitorStopped[item.id] || 'email_verification_required');
@@ -2501,8 +2509,15 @@ import { createManualEmailInputs } from './manual-email-input.js';
 
   function isRetryableLoginFailure(item = {}) {
     if (!item?.id || item.ok || item.terminalReason) return false;
+    if (item.retryable === false || item.validationFailure?.retryable === false
+      || item.totpResetPending || item.totp_reset_pending
+      || state.browserAccounts?.some(account => String(account.id) === String(item.id) && account.totp_reset_pending)) return false;
+    const failureCode = String(item.validationFailure?.code || item.code || '');
+    if (failureCode === 'MFA_VERIFICATION_FAILED') return false;
+    if (validationFailureFields({ code: failureCode }).validationFailure?.retryable === false) return false;
     if (requiresEmailVerification(item) || state.monitorStopped[item.id] === 'email_verification_required') return false;
     const text = String(item.error || item.detail || item.healthLabel || item.message || item.logs?.at(-1)?.message || '').toLowerCase();
+    if (/\bMFA_VERIFICATION_FAILED\b|2FA 验证流程未完成|2FA 登录会话已失效/i.test(text)) return false;
     return !/invalid[_ -]?(?:username|email|password)|incorrect|wrong password|password(?: is| was)? (?:invalid|incorrect|wrong|rejected)|密码.{0,16}(?:错误|不正确|无效|拒绝)|(?:invalid|incorrect|wrong)[_ -]?(?:otp|totp|mfa|2fa)|(?:otp|totp|mfa|2fa|验证码).{0,24}(?:错误|不正确|无效|拒绝)|account[_ -]?(?:deactivated|deleted|not[_ -]?found|banned|suspended|disabled|locked)|user[_ -]?(?:deleted|not[_ -]?found|banned|suspended|disabled)|account (?:has been |is )?(?:deleted|deactivated|banned|suspended|disabled|locked)|账号.{0,8}(?:停用|封禁|删除|不存在|冻结)|账户.{0,8}(?:删除|停用|不存在|封禁|冻结)/i.test(text);
   }
 
@@ -3069,7 +3084,7 @@ import { createManualEmailInputs } from './manual-email-input.js';
     }, { emptyMessage: '没有可推送的非 free 账号，已跳过自动推送。', upsert, signal });
   }
 
-  const monitorStopLabels = { account_unavailable: '账号已删除、停用或不存在', password_invalid: '密码错误', totp_invalid: '2FA 凭据错误', email_verification_required: '需要邮箱验证', self_leave_pending: '自踢结果待确认', sessions_logged_out: '已主动退出全部会话，手动登录后恢复' };
+  const monitorStopLabels = { validation_stopped: '认证流程已停止，需人工核对', account_unavailable: '账号已删除、停用或不存在', password_invalid: '密码错误', totp_invalid: '2FA 凭据错误', email_verification_required: '需要邮箱验证', self_leave_pending: '自踢结果待确认', sessions_logged_out: '已主动退出全部会话，手动登录后恢复' };
 
   async function monitorLeaseRequest(accounts, owner, action = 'claim', signal) {
     const response = await fetch('/api/v2/accounts/monitor-lease', {
@@ -3687,6 +3702,7 @@ import { createManualEmailInputs } from './manual-email-input.js';
       const lines = resume ? pendingAccounts.map(account => [account.email, account.openai_password || account.password,
         account.totp_reset_pending.secret || account.two_factor_secret].join('----')) : parseLoginAccounts(elements.loginAccounts.value);
       if (!lines.length) throw new Error('没有需要恢复的 2FA 换绑');
+      clearLoginRetry();
       initializeLoginProgress(lines, { preserveExports: true });
       // Existing browser records are authoritative: stale input must not replace
       // a candidate key or overwrite a key already acknowledged by the server.
@@ -3710,6 +3726,11 @@ import { createManualEmailInputs } from './manual-email-input.js';
           if (name === 'account_log') appendLoginProgress(record, data.msg || data.error, { stage: 2, status: 'running', level: data.level });
           if (name === 'account_done') {
             outcomes.set(String(data.id), data);
+            if (record) {
+              record.validationFailure = validationFailureFields(data).validationFailure;
+              record.retryable = data.retryable;
+              record.totpResetPending = !data.ok && data.phase !== 'failed';
+            }
             if (data.phase === 'confirmed' && data.ok) {
               const credential = syncResetTotpInput(data.id);
               if (credential) completedCredentials.set(String(data.id), credential);

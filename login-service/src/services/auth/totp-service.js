@@ -13,6 +13,7 @@ import { mapWithConcurrency as defaultMapWithConcurrency } from '../../../lib/ss
 import { monitorCoordinator as defaultMonitorCoordinator } from '../monitor-coordinator.js';
 import { nowIso as defaultNowIso } from './auth-records.js';
 import { withCachedWebSession as defaultWithCachedWebSession } from '../cached-web-session.js';
+import { validationFailureFields } from '../../../lib/validation-error.js';
 
 /** Request-owned operations. Configuration and repositories are supplied by the composition root. */
 export function createTotpService({
@@ -263,8 +264,8 @@ export function createTotpService({
     const emit = (msg, level = 'info') => onAccountLog?.({
       id: account?.id, email: account?.email, time: nowIso(), level, msg: String(msg || ''),
     });
-    const outcome = (ok, phase, error = '') => {
-      const output = { ok, id: account?.id, email: account?.email, phase, error, durationMs: durationMs(startedAt) };
+    const outcome = (ok, phase, error = '', fields = {}) => {
+      const output = { ok, id: account?.id, email: account?.email, phase, error, ...fields, durationMs: durationMs(startedAt) };
       onAccountDone?.(output);
       return output;
     };
@@ -348,7 +349,8 @@ export function createTotpService({
         totp_reset_pending: pending || null, status, last_error: message,
       }).catch(() => {});
       emit(message, 'error');
-      return outcome(false, pending?.phase || 'failed', message);
+      return outcome(false, pending?.phase || 'failed', message,
+        { ...validationFailureFields(error), ...(pending ? { retryable: false } : {}) });
     }
   }
 

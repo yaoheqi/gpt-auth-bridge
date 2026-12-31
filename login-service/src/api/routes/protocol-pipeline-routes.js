@@ -108,6 +108,10 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
           if (!result.ok && result.validationFailure?.code === 'EMAIL_VERIFICATION_REQUIRED') {
             result.terminalReason = 'email_verification_required';
           }
+          if (!result.ok && !result.terminalReason && result.validationFailure?.retryable === false) {
+            result.terminalReason = result.validationFailure.code === 'ACCOUNT_DEACTIVATED'
+              ? 'account_unavailable' : 'validation_stopped';
+          }
           if (result.terminalReason) monitorCoordinator.record(account, result.terminalReason);
           else if (result.ok) monitorCoordinator.record(account, '');
         } catch (error) {
