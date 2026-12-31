@@ -25,6 +25,11 @@ export async function runProtocolLoginPipelineAccount(account, options) {
       const acquired = normalizeProtocolPipelineMode(options.workspaceMode) === 'session'
         ? current.nonPersonalOk : current.businessSuccess > 0;
       if (acquired || current.terminalReason || current.validationFailure) return current;
+      // Reacquisition is only for an explicit absent-workspace result, not for
+      // arbitrary failures (phone verification, transport, callback, ownership).
+      const missingWorkspace = current.ok || current.code === 'NON_PERSONAL_WORKSPACE_MISSING'
+        || /^(?:未获取到非个人工作区(?:，已停止授权)?|当前会话未发现非个人工作区|工作区尚不可用)$/.test(current.error || '');
+      if (!missingWorkspace) return current;
       current.ok = false;
       if (normalizeProtocolPipelineMode(options.workspaceMode) === 'session') current.sessionOk = false;
       current.error ||= '未获取到非个人工作区';

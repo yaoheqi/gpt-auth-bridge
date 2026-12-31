@@ -16,6 +16,23 @@ test('cancelled non-personal acquisition never starts another attempt', async ()
   assert.equal(calls, 1);
 });
 
+test('requiring a workspace never relabels phone, network or callback errors as missing membership or replays login', async () => {
+  for (const workspaceMode of ['all', 'session', 'workspace']) {
+    for (const error of ['Codex OAuth 仍要求手机验证，已按要求禁止新接码: /add-phone',
+      'network timeout', 'OAuth跳转未到达callback', '返回的 RT 不属于所选非个人工作区']) {
+      let calls = 0;
+      const fail = async () => { calls++; throw new Error(error); };
+      const result = await runProtocolLoginPipelineAccount(account, {
+        workspaceMode, workspaceId: 'business-1', requireNonPersonal: true,
+        runSessionLogin: fail, runAllWorkspaces: fail, runTargetWorkspace: fail,
+      });
+      assert.equal(calls, 1, error);
+      assert.equal(result.error, error);
+      assert.equal(result.attempts, 1);
+    }
+  }
+});
+
 test('required non-personal workspace retries Session and all-workspace modes at most three times and stops on success', async () => {
   for (const workspaceMode of ['session', 'all']) {
     for (const succeedsAt of [2, 3, 4]) {
