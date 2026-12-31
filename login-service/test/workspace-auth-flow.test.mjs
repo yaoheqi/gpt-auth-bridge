@@ -63,6 +63,9 @@ test('email OTP at username, password or after TOTP continues the same login exa
     const challenge = { page: { type: 'email_otp_verification' }, continue_url: '/email-verification' };
     const mfa = { page: { type: 'mfa' }, continue_url: '/mfa-challenge/fixture' };
     const flow = flowWithTransport(async (url, init = {}) => {
+      if (challengeAt === 'username' && url === authUrls.AUTH_BASE_URL + '/log-in/password' && init.method === 'GET') {
+        return response(url, { status: 302, headers: { location: '/email-verification' } });
+      }
       if (init.method !== 'POST') return response(url);
       calls.push(url);
       let body;
@@ -94,6 +97,76 @@ test('email OTP at username, password or after TOTP continues the same login exa
     }
     assert.doesNotMatch(logs.join(' '), /111111|222222|fixture-private/);
   }
+});
+
+test('MFA detection ignores random OAuth query parameters and never reuses a stale factor as new evidence', async () => {
+  const flow = flowWithTransport(async url => response(url, {
+    body: JSON.stringify({ continue_url: CONSENT + '?state=random2fa_mfa_value' }),
+  }));
+  assert.equal(flow.isMfaChallenge({ continueUrl: CONSENT + '?state=random2fa_mfa_value' }), false);
+  flow.mfaFactorId = 'previous-factor';
+  flow.fetchSentinelToken = async () => 'fixture';
+  const result = await flow.passwordVerify();
+  assert.equal(flow.isMfaChallenge(result), false);
+  Object.assign(flow, createLoginChallengeMethods({ waitForEmailCode: async () => '222222' }),
+    { emailCodeBaselineReady: true, emailCodesSeen: new Set(), totpSubmitted: true });
+  flow.account.email_code_api_url = 'https://mail.example.test/api/key=fixture';
+  assert.equal((await flow.emailCodeVerify({})).continueUrl, CONSENT + '?state=random2fa_mfa_value');
+});
+
+test('email verification returning a repeated auth step resumes original OAuth once without replaying credentials', async () => {
+  for (const destination of ['/log-in/password', '/mfa-challenge/fixture']) {
+    const calls = [];
+    const original = `${authUrls.AUTH_BASE_URL}/oauth/authorize?client_id=fixture&state=original&code_challenge=original-pkce&prompt=login`;
+    const flow = flowWithTransport(async (url, init = {}) => {
+      calls.push({ path: new URL(url).pathname, method: init.method || 'GET' });
+      assert.match(init.headers.cookie, /verified=original/);
+      if (url === authUrls.AUTH_EMAIL_OTP_VALIDATE_URL) {
+        return response(url, { body: JSON.stringify({ continue_url: destination }) });
+      }
+      assert.equal(new URL(url).pathname, '/oauth/authorize');
+      assert.equal(init.method, 'GET');
+      assert.equal(new URL(url).searchParams.get('state'), 'original');
+      assert.equal(new URL(url).searchParams.get('code_challenge'), 'original-pkce');
+      assert.equal(new URL(url).searchParams.has('prompt'), false);
+      return response(url, { status: 302, headers: { location: CALLBACK } });
+    });
+    Object.assign(flow, createLoginChallengeMethods({ waitForEmailCode: async () => '222222' }));
+    Object.assign(flow, { emailCodeBaselineReady: true, emailCodesSeen: new Set(),
+      passwordSubmitted: true, totpSubmitted: true,
+      authContinuation: { phase: 'codex', url: original, recoveryAttempted: false } });
+    flow.account.email_code_api_url = 'https://mail.example.test/api/key=fixture';
+    await flow.jar.setCookie('verified=original; Path=/; Secure', authUrls.AUTH_BASE_URL);
+    assert.equal((await flow.emailCodeVerify({})).continueUrl, CALLBACK);
+    assert.equal(calls.length, 2);
+    assert.equal(calls.filter(row => row.method === 'POST').length, 1);
+    await assert.rejects(flow.emailCodeVerify({}), { code: 'EMAIL_CODE_REJECTED' });
+    assert.equal(calls.length, 2);
+  }
+});
+
+test('email continuation recovery that still requests credentials stops without submitting them', async () => {
+  const original = `${authUrls.AUTH_BASE_URL}/oauth/authorize?state=fixture`;
+  let posts = 0, gets = 0;
+  const flow = flowWithTransport(async (url, init = {}) => {
+    if (init.method === 'POST') {
+      posts++;
+      return response(url, { body: JSON.stringify({ continue_url: '/log-in/password' }) });
+    }
+    gets++;
+    if (new URL(url).pathname === '/oauth/authorize') {
+      return response(url, { status: 302, headers: { location: '/log-in/password' } });
+    }
+    return response(url);
+  });
+  Object.assign(flow, createLoginChallengeMethods({ waitForEmailCode: async () => '222222' }),
+    { emailCodeBaselineReady: true, emailCodesSeen: new Set(), passwordSubmitted: true, totpSubmitted: true,
+      authContinuation: { phase: 'codex', url: original, recoveryAttempted: false } });
+  flow.account.email_code_api_url = 'https://mail.example.test/api/key=fixture';
+  await assert.rejects(flow.emailCodeVerify({}), { code: 'AUTH_CONTINUATION_FAILED' });
+  assert.equal(posts, 1);
+  assert.equal(gets, 2);
+  assert.equal(flow.authContinuation.recoveryAttempted, true);
 });
 
 test('email validation without continuation resumes the same OAuth cookies and PKCE but never credentials', async () => {
@@ -199,6 +272,49 @@ test('password validation failure never submits or logs a password submission', 
   assert.equal(flow.logs.some(message => /提交账号密码/.test(message)), false);
 });
 
+test('MFA upstream errors retain safe categories without leaking bodies or replaying a code', async () => {
+  for (const [upstream, reason] of [['start_again', 'MFA_VERIFY_SESSION'],
+    ['invalid_code', 'MFA_VERIFY_INVALID'], ['expired_code', 'MFA_VERIFY_EXPIRED'],
+    ['private-unknown-error', 'HTTP_ERROR']]) {
+    let posts = 0;
+    const flow = flowWithTransport(async (url, init) => {
+      if (init.method !== 'POST') return response(url);
+      posts++;
+      return response(url, { status: 400, body: JSON.stringify({ error: {
+        code: upstream, message: 'private-secret-body',
+      } }) });
+    });
+    flow.fetchSentinelToken = async () => 'fixture';
+    await assert.rejects(flow.mfaValidate({ continueUrl: authUrls.AUTH_BASE_URL + '/mfa-challenge/fixture' }),
+      error => {
+        assert.equal(error.code, 'MFA_VERIFICATION_FAILED');
+        assert.equal(error.reason, reason);
+        assert.equal(error.httpStatus, 400);
+        assert.equal(error.retryable, false);
+        assert.doesNotMatch(error.message, /private|start_|REDACTED/);
+        return true;
+      });
+    assert.equal(posts, 1);
+  }
+});
+
+test('failed MFA page loading never submits TOTP or starts auxiliary verification', async () => {
+  for (const failure of ['http', 'network', 'redirect']) {
+    let calls = 0;
+    const flow = flowWithTransport(async url => {
+      calls++;
+      if (failure === 'network') throw new Error('private-network-detail');
+      if (failure === 'redirect') return response(authUrls.AUTH_BASE_URL + '/log-in/password');
+      return response(url, { status: 400, body: '{"error":{"code":"start_again"}}' });
+    });
+    flow.fetchSentinelToken = () => assert.fail('failed MFA page must not advance');
+    await assert.rejects(flow.mfaValidate({ continueUrl: authUrls.AUTH_BASE_URL + '/mfa-challenge/fixture' }),
+      { code: 'MFA_VERIFICATION_FAILED' });
+    assert.equal(calls, 1);
+    assert.equal(flow.totpSubmitted, undefined);
+  }
+});
+
 test('Web and Codex login use password and TOTP', async () => {
   for (const phase of ['chatgpt', 'codex']) {
     const events = [];
@@ -294,7 +410,7 @@ test('OAuth transitions cannot resume an unrelated host', async () => {
   }
 });
 
-test('Web and Codex switch email-code steps to password once while retaining OAuth cookies', async () => {
+test('Web and Codex prefer password even with an email API and never wait for an unnecessary code', async () => {
   for (const phase of ['chatgpt', 'codex']) {
     for (const entry of ['landing', 'authorize', 'page-type']) {
       const requests = [];
@@ -320,6 +436,10 @@ test('Web and Codex switch email-code steps to password once while retaining OAu
         } else assert.fail(`Unexpected request: ${path}`);
         return response(url, { body: JSON.stringify(body) });
       });
+      Object.assign(flow, createLoginChallengeMethods({
+        waitForEmailCode: () => assert.fail('accepted password route must not wait for email'),
+      }));
+      flow.account.email_code_api_url = 'https://mail.example.test/api/key=fixture';
       flow.fetchSentinelToken = async () => 'fixture';
       await flow.jar.setCookie('auth-context=original; Path=/; Secure', authUrls.AUTH_BASE_URL);
       const originalJar = flow.jar;
@@ -333,6 +453,48 @@ test('Web and Codex switch email-code steps to password once while retaining OAu
       assert.ok(flow.logs.some(line => /邮箱验证码.*密码登录/.test(line)));
     }
   }
+});
+
+test('password switching falls back to mandatory email using the same transport once, including manual mode', async () => {
+  for (const manual of [false, true]) {
+    const requests = [], events = [];
+    const flow = flowWithTransport(async (url, init = {}) => {
+      requests.push({ url, method: init.method });
+      if (url === authUrls.AUTH_BASE_URL + '/log-in/password') {
+        assert.equal(init.method, 'GET');
+        return response(url, { status: 302, headers: { location: '/email-verification' } });
+      }
+      if (url === authUrls.AUTH_BASE_URL + '/email-verification') return response(url);
+      assert.equal(url, authUrls.AUTH_EMAIL_OTP_VALIDATE_URL);
+      assert.deepEqual(JSON.parse(init.body), { code: '222222' });
+      return response(url, { body: JSON.stringify({ continue_url: '/log-in/password' }) });
+    });
+    Object.assign(flow, createLoginChallengeMethods({
+      manualEmailCodeEnabled: () => manual,
+      requestManualEmailCode: async () => { events.push('manual'); return '222222'; },
+      waitForEmailCode: async () => { events.push('api'); return '222222'; },
+    }), { emailCodeBaselineReady: true, emailCodesSeen: new Set() });
+    flow.account.email_code_api_url = 'https://mail.example.test/api/key=fixture';
+    const originalFetch = flow.fetch, originalJar = flow.jar;
+    const result = await flow.preferPasswordLoginStep({ continueUrl: authUrls.AUTH_BASE_URL + '/email-verification' });
+    assert.equal(result.continueUrl, authUrls.AUTH_BASE_URL + '/log-in/password');
+    assert.equal(requests[0].url, authUrls.AUTH_BASE_URL + '/log-in/password');
+    assert.equal(requests.filter(row => row.url.endsWith('/log-in/password')).length, 1);
+    assert.deepEqual(events, [manual ? 'manual' : 'api']);
+    assert.equal(flow.fetch, originalFetch);
+    assert.equal(flow.jar, originalJar);
+  }
+});
+
+test('manual mode also prefers an accepted password route without prompting for a code', async () => {
+  const flow = flowWithTransport(async url => response(url));
+  Object.assign(flow, createLoginChallengeMethods({
+    manualEmailCodeEnabled: () => true,
+    requestManualEmailCode: () => assert.fail('must not prompt before trying password'),
+  }));
+  const result = await flow.preferPasswordLoginStep({ continueUrl: authUrls.AUTH_BASE_URL + '/email-verification' });
+  assert.equal(result.pageType, 'login_password');
+  assert.equal(flow.emailPasswordSwitchAttempted, true);
 });
 
 test('mandatory email verification stops without replaying password or TOTP', async () => {

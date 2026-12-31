@@ -24,6 +24,7 @@ export const VALIDATION_FAILURES = Object.freeze({
   EMAIL_CODE_MANUAL_UNAVAILABLE: '当前等待手动验证码的账号过多，请减少本次账号数量',
   ACCOUNT_DEACTIVATED: '上游明确报告账号已停用、删除或受限；已停止登录与自动重试',
   AUTH_CONTINUATION_FAILED: '身份验证后的 OAuth 授权未完成，已停止重复提交密码和 2FA；请稍后重试或在官方页面核查登录状态',
+  MFA_VERIFICATION_FAILED: '2FA 验证流程未完成，已停止自动重试；不能仅凭 HTTP 状态判断密钥是否错误',
   WORKSPACE_DISCOVERY_FAILED: '账号验证已完成，但当前认证响应、授权页和 Cookie 均未提供可用工作区列表；已停止重复提交密码和 2FA',
   WORKSPACE_CATALOG_UNAVAILABLE: '授权服务已返回首个 RT，但缺少可用的工作区列表，无法确认其归属。本次未保存该凭据。',
   WORKSPACE_OWNERSHIP_UNCONFIRMED: '工作区归属信息不足或互相矛盾，已停止保存本次凭据。',
@@ -41,9 +42,17 @@ const reasons = new Set(['HTTP_ERROR', 'EDGE_CHALLENGE', 'SDK_NOT_READY', 'NAVIG
   'EMAIL_API_SHAPE', 'EMAIL_API_MAILBOX', 'EMAIL_API_CODE', 'EMAIL_API_JSON',
   'EMAIL_VERIFY_JSON', 'EMAIL_VERIFY_CHALLENGE', 'EMAIL_VERIFY_CONTINUATION', 'EMAIL_VERIFY_REPLAY', 'EMAIL_VERIFY_ORIGIN',
   'EMAIL_VERIFY_FORBIDDEN', 'EMAIL_VERIFY_EDGE', 'EMAIL_VERIFY_SESSION', 'EMAIL_VERIFY_STAGE',
-  'EMAIL_VERIFY_INVALID', 'EMAIL_VERIFY_EXPIRED', 'EMAIL_VERIFY_RATE_LIMITED', 'EMAIL_VERIFY_ACCOUNT']);
+  'EMAIL_VERIFY_INVALID', 'EMAIL_VERIFY_EXPIRED', 'EMAIL_VERIFY_RATE_LIMITED', 'EMAIL_VERIFY_ACCOUNT',
+  'MFA_VERIFY_SESSION', 'MFA_VERIFY_STAGE', 'MFA_VERIFY_INVALID', 'MFA_VERIFY_EXPIRED',
+  'MFA_VERIFY_RATE_LIMITED', 'MFA_VERIFY_NETWORK']);
 
 const emailReasons = Object.freeze({
+  MFA_VERIFY_SESSION: '上游要求重新开始认证或报告登录会话已失效；本次已停止，未重放密码和 2FA',
+  MFA_VERIFY_STAGE: '当前 2FA 认证步骤或状态不一致；本次已停止',
+  MFA_VERIFY_INVALID: '上游明确拒绝本次 2FA 验证码；本次已停止，请核对密钥和系统时间',
+  MFA_VERIFY_EXPIRED: '上游报告本次 2FA 验证码已过期；本次已停止',
+  MFA_VERIFY_RATE_LIMITED: '上游限制了 2FA 请求频率；本次已停止',
+  MFA_VERIFY_NETWORK: '加载 2FA 验证页面时连接失败，尚未提交验证码',
   EMAIL_API_SHAPE: '接码接口返回结构不符合约定',
   EMAIL_API_MAILBOX: '接码接口返回的邮箱与当前账号不一致',
   EMAIL_API_CODE: '接码接口未返回六位数字验证码',
@@ -77,7 +86,7 @@ export function validationFailureFields(input) {
   if (typeof source.reason === 'string' && (source.code === 'WORKSPACE_CATALOG_UNAVAILABLE' ? Object.hasOwn(catalogReasons, source.reason) : reasons.has(source.reason))) {
     failure.reason = source.reason;
   }
-  if ((['HTTP_ERROR', 'EDGE_CHALLENGE'].includes(failure.reason) || failure.reason?.startsWith('EMAIL_VERIFY_'))
+  if ((['HTTP_ERROR', 'EDGE_CHALLENGE'].includes(failure.reason) || failure.reason?.startsWith('EMAIL_VERIFY_') || failure.reason?.startsWith('MFA_VERIFY_'))
     && Number.isInteger(source.httpStatus) && source.httpStatus >= 400 && source.httpStatus <= 599) {
     failure.httpStatus = source.httpStatus;
   }
@@ -99,6 +108,9 @@ export function validationFailureHint(input) {
   if (!failure) return '';
   if (failure.code === 'ACCOUNT_DEACTIVATED') {
     return VALIDATION_FAILURES.ACCOUNT_DEACTIVATED + (failure.httpStatus ? `（HTTP ${failure.httpStatus}）` : '');
+  }
+  if (failure.code === 'MFA_VERIFICATION_FAILED' && emailReasons[failure.reason]) {
+    return emailReasons[failure.reason] + (failure.httpStatus ? `（HTTP ${failure.httpStatus}）` : '');
   }
   if (failure.code === 'EMAIL_CODE_REJECTED' && emailReasons[failure.reason]) {
     return emailReasons[failure.reason] + (failure.httpStatus ? `（HTTP ${failure.httpStatus}）` : '');
@@ -122,6 +134,7 @@ export function validationFailureLabel(input) {
   const failure = validationFailureFields(input).validationFailure;
   if (!failure) return '';
   if (failure.code === 'ACCOUNT_DEACTIVATED') return '账号已停用或受限';
+  if (failure.code === 'MFA_VERIFICATION_FAILED') return failure.reason === 'MFA_VERIFY_SESSION' ? '2FA 登录会话已失效' : '2FA 验证未完成';
   if (failure.code === 'EMAIL_CODE_REJECTED') {
     const label = {
       EMAIL_VERIFY_FORBIDDEN: '邮箱验证访问被拒绝',

@@ -20,6 +20,7 @@ import {
 } from '../../../domain/accounts/account-domain.js';
 import { resolveOpenAiAccountPassword as defaultResolveOpenAiAccountPassword } from '../auth-records.js';
 import { validationError } from '../../../../lib/validation-error.js';
+import { mfaVerificationError } from '../../../../lib/mfa-verification-response.js';
 import { readAuthWorkspacePayload } from '../../../../lib/workspace-page.js';
 import { readEmailCodeApi as defaultReadEmailCodeApi, waitForEmailCode as defaultWaitForEmailCode } from '../../../../lib/email-code-api.js';
 import { emailVerificationFailure, emailVerificationPayloadReason,
@@ -99,14 +100,14 @@ export function createLoginChallengeMethods({
     async preferPasswordLoginStep(result = {}) {
       if (!this.isEmailCodeChallenge(result)) return result;
       this.assertPasswordTotpCredentials();
-      if (this.account.email_code_api_url || manualEmailCodeEnabled()) return this.emailCodeVerify(result);
       if (this.emailPasswordSwitchAttempted || this.passwordSubmitted || this.totpSubmitted) {
-        throw validationError('EMAIL_VERIFICATION_REQUIRED');
+        return this.emailCodeVerify(result);
       }
       this.emailPasswordSwitchAttempted = true;
       this.log('遇到邮箱验证码，尝试切换为密码登录');
       // Visit the existing password route with the same transport and cookies.
-      // Only continue if the upstream accepts that route; never submit an email code.
+      // Prefer password regardless of the configured email input source.
+      // Only fall back to email when the upstream keeps this same session there.
       const { url } = await openOAuthPage((address, init) => {
         if (new URL(address).origin !== AUTH_BASE_URL) throw new Error('密码登录切换跳转到非预期域名');
         return this.fetch(address, init);
@@ -114,7 +115,14 @@ export function createLoginChallengeMethods({
         headers: this.browserHeaders({ accept: 'text/html,application/xhtml+xml,*/*',
           referer: result.continueUrl || `${AUTH_BASE_URL}/log-in` }),
       });
-      if (new URL(url).origin !== AUTH_BASE_URL || this.pathOf(url) !== '/log-in/password') {
+      if (new URL(url).origin !== AUTH_BASE_URL) {
+        throw validationError('AUTH_CONTINUATION_FAILED', { reason: 'EMAIL_VERIFY_ORIGIN' });
+      }
+      if (this.isEmailCodeChallenge({ continueUrl: url })) {
+        this.log('切换密码后上游仍要求邮箱验证，继续当前会话的邮箱验证');
+        return this.emailCodeVerify({ continueUrl: url });
+      }
+      if (this.pathOf(url) !== '/log-in/password') {
         throw validationError('EMAIL_VERIFICATION_REQUIRED');
       }
       return { continueUrl: url, pageType: 'login_password' };
@@ -228,10 +236,19 @@ export function createLoginChallengeMethods({
         else throw validationError('AUTH_CONTINUATION_FAILED', { reason: 'EMAIL_VERIFY_CONTINUATION' });
       }
       const next = new URL(result.continueUrl);
-      if ((this.passwordSubmitted && ['/log-in', '/log-in/password'].includes(next.pathname))
-        || (this.totpSubmitted && this.isMfaChallenge(result))) throw validationError('AUTH_CONTINUATION_FAILED', { reason: 'EMAIL_VERIFY_REPLAY' });
       if (next.origin !== AUTH_BASE_URL && next.origin !== 'https://chatgpt.com'
         && !result.continueUrl.startsWith(OPENAI_CODEX_REDIRECT_URI + '?')) throw validationError('AUTH_CONTINUATION_FAILED', { reason: 'EMAIL_VERIFY_ORIGIN' });
+      if ((this.passwordSubmitted && ['/log-in', '/log-in/password'].includes(next.pathname))
+        || (this.totpSubmitted && this.isMfaChallenge(result))) {
+        if (!['codex', 'chatgpt'].includes(this.authContinuation?.phase)
+          || this.authContinuation.recoveryAttempted || typeof this.resumeVerifiedOAuth !== 'function') {
+          throw validationError('AUTH_CONTINUATION_FAILED', { reason: 'EMAIL_VERIFY_REPLAY' });
+        }
+        this.log('邮箱验证后返回已完成的认证步骤，尝试仅续接 OAuth，不重复提交密码或 2FA', 'warn');
+        // This helper accepts consent/callback only; no credential submission.
+        const resumed = await this.resumeVerifiedOAuth(this.authContinuation.phase);
+        result = this.authResponseResult({}, resumed);
+      }
       this.assertSupportedAuthStep(result);
       this.log('邮箱验证通过，继续登录授权');
       return result;
@@ -255,18 +272,13 @@ export function createLoginChallengeMethods({
 
     isMfaChallenge({ pageType = '', continueUrl = '' } = {}) {
       const page = String(pageType || '').toLowerCase();
-      const url = String(continueUrl || '').toLowerCase();
       const path = this.pathOf(continueUrl).toLowerCase();
       return page.includes('mfa')
         || page.includes('totp')
-        || url.includes('mfa')
-        || url.includes('2fa')
-        || path.includes('/mfa')
-        || path.includes('/mfa-challenge')
-        || path.includes('/two-factor');
+        || /^\/(?:log-in\/)?(?:mfa(?:-challenge)?|two-factor|2fa|totp)(?:\/|$)/.test(path);
     },
 
-    extractMfaFactorId(result = {}) {
+    extractMfaFactorId(result = {}, { useStored = true } = {}) {
       const roots = [
         result?.payload?.page?.payload,
         result?.payload?.payload,
@@ -288,7 +300,7 @@ export function createLoginChallengeMethods({
       }
       const url = String(result?.continueUrl || result?.payload?.continue_url || '');
       const match = url.match(/\/mfa-challenge\/([a-zA-Z0-9_-]+)/i);
-      return match?.[1] || this.mfaFactorId || '';
+      return match?.[1] || (useStored ? this.mfaFactorId : '') || '';
     },
 
     async startOAuthSession({ useLoginHint = true, prompt = 'login' } = {}) {
@@ -373,7 +385,7 @@ export function createLoginChallengeMethods({
       if (this.isEmailCodeChallenge(result)) result = await this.emailCodeVerify(result);
       this.assertSupportedAuthStep(result);
       // Some valid MFA responses carry the factor only in the JSON payload.
-      const factorId = this.extractMfaFactorId(result);
+      const factorId = this.extractMfaFactorId(result, { useStored: false });
       if (factorId) {
         if (!this.isMfaChallenge(result)) result.pageType = 'mfa_challenge';
         if (!result.continueUrl) result.continueUrl = `${AUTH_BASE_URL}/mfa-challenge/${factorId}`;
@@ -395,13 +407,25 @@ export function createLoginChallengeMethods({
         passwordResult?.continueUrl || this.mfaContinueUrl || `${AUTH_BASE_URL}/mfa-challenge/${factorId}`,
       );
       if (continueUrl) {
-        await this.fetch(continueUrl, {
-          method: 'GET',
-          headers: this.browserHeaders({
-            accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-            referer: `${AUTH_BASE_URL}/log-in/password`,
-          }),
-        }).catch(() => null);
+        let page;
+        try {
+          page = await this.fetch(continueUrl, {
+            method: 'GET',
+            headers: this.browserHeaders({
+              accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              referer: `${AUTH_BASE_URL}/log-in/password`,
+            }),
+          });
+        } catch (error) {
+          if (error?.name === 'AbortError') throw error;
+          throw validationError('MFA_VERIFICATION_FAILED', { reason: 'MFA_VERIFY_NETWORK' });
+        }
+        if (!page.ok) throw await mfaVerificationError(page);
+        if (page.url && (new URL(page.url).origin !== AUTH_BASE_URL
+          || ['/log-in', '/log-in/password'].includes(this.pathOf(page.url))
+          || this.isEmailCodeChallenge({ continueUrl: page.url }))) {
+          throw validationError('MFA_VERIFICATION_FAILED', { reason: 'MFA_VERIFY_STAGE' });
+        }
       }
 
       const sentinelToken = await this.fetchSentinelToken('authorize_continue');
@@ -427,7 +451,7 @@ export function createLoginChallengeMethods({
         return this.isEmailCodeChallenge(result) ? this.emailCodeVerify(result) : result;
       }
       if (!response.ok) {
-        throw new Error(`MFAVerify请求失败: ${await this.formatErrorResponse(response)}`);
+        throw await mfaVerificationError(response);
       }
       const payload = await response.json().catch(() => { throw validationError('AUTH_CONTINUATION_FAILED'); });
       const result = this.authResponseResult(payload);

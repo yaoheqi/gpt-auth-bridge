@@ -60,7 +60,7 @@ test('a three-field account submits the manual code through its existing transpo
     readEmailCodeApi: () => assert.fail('manual mode must not read the API'),
     waitForEmailCode: () => assert.fail('manual mode must not poll the API'),
   });
-  const flow = { ...methods, account: { email: 'fixture@example.test' },
+  const flow = { ...methods, account: { email: 'fixture@example.test' }, passwordSubmitted: true,
     assertPasswordTotpCredentials() {}, assertSupportedAuthStep() {},
     browserHeaders: value => value, log: text => logs.push(text),
     fetch: async (url, init) => {

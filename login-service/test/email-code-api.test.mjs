@@ -137,7 +137,7 @@ test('email challenge uses fresh code with current auth transport; credentials a
       return '222222';
     },
   });
-  const flow = { ...methods, account: { email, email_code_api_url: api },
+  const flow = { ...methods, account: { email, email_code_api_url: api }, passwordSubmitted: true,
     log: text => logs.push(text), browserHeaders: value => value,
     assertPasswordTotpCredentials() {}, assertSupportedAuthStep() {},
     fetch: async (url, options) => {

@@ -27,6 +27,7 @@ export function classifyAuthFailure(input = '') {
   if (isValidationAccessBlocked(input)) return AUTH_FAILURE_CATEGORIES.EGRESS_BLOCKED;
   const code = validationFailureFields(input).validationFailure?.code;
   if (code === 'ACCOUNT_DEACTIVATED') return AUTH_FAILURE_CATEGORIES.ACCOUNT_DEACTIVATED;
+  if (code === 'MFA_VERIFICATION_FAILED') return AUTH_FAILURE_CATEGORIES.VALIDATION_CONTEXT;
   if (code === 'BROWSER_PROXY_FAILED') return AUTH_FAILURE_CATEGORIES.EGRESS_BLOCKED;
   if (code?.startsWith('BROWSER_')) return AUTH_FAILURE_CATEGORIES.BROWSER_UNAVAILABLE;
   if (code === 'VALIDATION_TIMEOUT') return AUTH_FAILURE_CATEGORIES.VALIDATION_TIMEOUT;
