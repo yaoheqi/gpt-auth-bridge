@@ -84,6 +84,11 @@ export function validationFailureFields(input) {
   const source = input?.validationFailure || input;
   if (!source || !Object.hasOwn(VALIDATION_FAILURES, source.code)) return {};
   const failure = { code: source.code, retryable: false };
+  // Stopping the current flow/monitor must not forbid explicit recovery of
+  // browser/context failures. Derive this locally; never trust an input flag.
+  if (['BROWSER_NAVIGATION_FAILED', 'VALIDATION_CONTEXT_MISMATCH'].includes(source.code)) {
+    failure.manualRetryable = true;
+  }
   if (stages.has(source.stage)) failure.stage = source.stage;
   if (typeof source.reason === 'string' && (source.code === 'WORKSPACE_CATALOG_UNAVAILABLE' ? Object.hasOwn(catalogReasons, source.reason) : reasons.has(source.reason))) {
     failure.reason = source.reason;

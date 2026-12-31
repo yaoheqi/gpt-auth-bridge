@@ -2492,9 +2492,13 @@ import { createManualEmailInputs } from './manual-email-input.js';
       if (!item?.id || item.workspaceMode === 'action') continue;
       if (!item.ok && !isRetryableLoginFailure(item)) {
         confirmed.add(String(item.id));
-        if (item.validationFailure?.retryable === false && !requiresEmailVerification(item)) {
-          markMonitorStopped(item.id, item.validationFailure.code === 'ACCOUNT_DEACTIVATED'
-            ? 'account_unavailable' : 'validation_stopped');
+      }
+      // Manual recovery eligibility does not resume scheduled monitoring.
+      if (!item.ok && item.validationFailure?.retryable === false && !requiresEmailVerification(item)) {
+        const reason = item.validationFailure.code === 'ACCOUNT_DEACTIVATED' ? 'account_unavailable' : 'validation_stopped';
+        if (!state.monitorStopped[item.id] || state.monitorRetries[item.id]) {
+          markMonitorStopped(item.id, state.monitorStopped[item.id] || reason);
+          changed = true;
         }
       }
       if (!requiresEmailVerification(item)) continue;
@@ -2508,13 +2512,15 @@ import { createManualEmailInputs } from './manual-email-input.js';
   }
 
   function isRetryableLoginFailure(item = {}) {
-    if (!item?.id || item.ok || item.terminalReason) return false;
-    if (item.retryable === false || item.validationFailure?.retryable === false
-      || item.totpResetPending || item.totp_reset_pending
-      || state.browserAccounts?.some(account => String(account.id) === String(item.id) && account.totp_reset_pending)) return false;
+    if (!item?.id || item.ok) return false;
     const failureCode = String(item.validationFailure?.code || item.code || '');
-    if (failureCode === 'MFA_VERIFICATION_FAILED') return false;
-    if (validationFailureFields({ code: failureCode }).validationFailure?.retryable === false) return false;
+    const failure = validationFailureFields({ code: failureCode }).validationFailure;
+    const manualRetryable = failure?.manualRetryable === true;
+    if (item.terminalReason && !(manualRetryable && item.terminalReason === 'validation_stopped')) return false;
+    if (item.totpResetPending || item.totp_reset_pending
+      || state.browserAccounts?.some(account => String(account.id) === String(item.id) && account.totp_reset_pending)) return false;
+    if (!manualRetryable && (item.retryable === false || item.validationFailure?.retryable === false
+      || failure?.retryable === false)) return false;
     if (requiresEmailVerification(item) || state.monitorStopped[item.id] === 'email_verification_required') return false;
     const text = String(item.error || item.detail || item.healthLabel || item.message || item.logs?.at(-1)?.message || '').toLowerCase();
     if (/\bMFA_VERIFICATION_FAILED\b|2FA 验证流程未完成|2FA 登录会话已失效/i.test(text)) return false;

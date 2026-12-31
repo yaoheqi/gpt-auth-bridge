@@ -88,6 +88,8 @@ for (const [failureCode, terminalReason] of [
   ['EMAIL_VERIFICATION_REQUIRED', 'email_verification_required'],
   ['MFA_VERIFICATION_FAILED', 'validation_stopped'],
   ['ACCOUNT_DEACTIVATED', 'account_unavailable'],
+  ['BROWSER_NAVIGATION_FAILED', 'validation_stopped'],
+  ['VALIDATION_CONTEXT_MISMATCH', 'validation_stopped'],
 ]) {
 test(`${failureCode} stops retries in SSE and future monitor runs until a successful manual login`, async t => {
   const app = createApp();
@@ -116,6 +118,9 @@ test(`${failureCode} stops retries in SSE and future monitor runs until a succes
   for (const row of [frame('account_done'), frame('summary').results[0]]) {
     assert.equal(row.validationFailure.code, failureCode);
     assert.equal(row.terminalReason, terminalReason);
+    assert.equal(row.validationFailure.retryable, false);
+    assert.equal(row.validationFailure.manualRetryable === true,
+      ['BROWSER_NAVIGATION_FAILED', 'VALIDATION_CONTEXT_MISMATCH'].includes(failureCode));
   }
   assert.equal(monitorCoordinator.claim([account], owner)[0].terminalReason, terminalReason);
   assert.equal((await (await post({ monitorOwner: owner })).json()).results[0].skipped, true);

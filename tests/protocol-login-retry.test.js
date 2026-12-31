@@ -22,6 +22,7 @@ function harness() {
   };
   const elements = {
     loginRequireNonPersonal: { checked: false },
+    loginAccounts: { value: '' },
   };
   const context = vm.createContext({
     state,
@@ -29,9 +30,11 @@ function harness() {
     elements,
     monitorStopLabels: { email_verification_required: '需要邮箱验证', validation_stopped: '认证流程已停止' },
     loginInputIdentity: lines => lines.map(line => line.split('----')[0].toLowerCase()).sort(),
+    loginAccountEmail: line => line.split('----')[0],
     updateLoginExportActions: () => {},
   });
-  const functions = sourceBetween('setLoginRetry', 'pipelineRtIds') + sourceBetween('markMonitorStopped', 'monitorEligibility');
+  const functions = sourceBetween('setLoginRetry', 'pipelineRtIds') + sourceBetween('markMonitorStopped', 'monitorEligibility')
+    + sourceBetween('retryableLoginAccountLines', 'updateLoginCopyActions');
   vm.runInContext(functions, context);
   return { state, context };
 }
@@ -143,3 +146,39 @@ test('restored all-verification queue is removed once, including scheduled retri
   assert.equal(state.loginProgress.size, 1);
   assert.equal(context.restoreEmailVerificationStops(), false);
 });
+
+for (const code of ['BROWSER_NAVIGATION_FAILED', 'VALIDATION_CONTEXT_MISMATCH']) {
+  test(`${code} permits explicit retry without enabling automatic replay`, () => {
+    const failure = validationFailureFields({ code, manualRetryable: false }).validationFailure;
+    assert.equal(failure.retryable, false);
+    assert.equal(failure.manualRetryable, true);
+    const { state, context } = harness();
+    for (const extra of [
+      { validationFailure: { code, retryable: false } },
+      { validationFailure: failure, retryable: false, terminalReason: 'validation_stopped' },
+      { code, retryable: false, terminalReason: 'validation_stopped' },
+    ]) {
+      context.setLoginRetry([{ id: 'manual', email: 'manual@example.test', ...extra }], [], 'session');
+      assert.deepEqual(Array.from(state.loginRetry.ids), ['manual']);
+    }
+    state.loginLastResponse = { results: [{ id: 'manual', validationFailure: failure, terminalReason: 'validation_stopped' }] };
+    state.monitorRetries.manual = {};
+    assert.equal(context.restoreEmailVerificationStops(), true);
+    assert.deepEqual(Array.from(state.loginRetry.ids), ['manual']);
+    assert.equal(state.monitorStopped.manual, 'validation_stopped');
+    assert.equal(state.monitorRetries.manual, undefined);
+    assert.equal(context.restoreEmailVerificationStops(), false);
+    context.elements.loginAccounts.value = 'manual@example.test----fixture----fixture\nblocked@example.test----fixture----fixture';
+    assert.deepEqual(Array.from(context.loginAccountLinesByStatus('error')), ['manual@example.test----fixture----fixture']);
+    for (const extra of [
+      { terminalReason: 'account_unavailable' },
+      { terminalReason: 'totp_invalid' },
+      { totpResetPending: { phase: 'activation_unknown' } },
+      { error: 'account_deleted' },
+      { error: 'invalid_totp' },
+    ]) {
+      assert.equal(context.isRetryableLoginFailure({ id: 'manual', validationFailure: failure, ...extra }), false);
+    }
+    assert.equal(validationFailureFields({ code: 'MFA_VERIFICATION_FAILED', manualRetryable: true }).validationFailure.manualRetryable, undefined);
+  });
+}
