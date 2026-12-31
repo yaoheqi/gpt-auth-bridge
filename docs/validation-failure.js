@@ -31,7 +31,7 @@ export const VALIDATION_FAILURES = Object.freeze({
   WORKSPACE_CREDENTIAL_CONFLICT: '两个工作区返回了同一份 RT，已停止写入其他工作区。先前确认的归属仍有效。',
 });
 const stages = new Set(['sentinel', 'requirements', 'provider', 'browser_queue', 'browser_start',
-  'browser_context', 'browser_navigation', 'browser_verify', 'browser_cleanup']);
+  'browser_context', 'browser_navigation', 'browser_verify', 'browser_cleanup', 'mfa_page', 'mfa_submit']);
 
 const reasons = new Set(['HTTP_ERROR', 'EDGE_CHALLENGE', 'SDK_NOT_READY', 'NAVIGATION_TIMEOUT', 'NAVIGATION_INTERRUPTED',
   'ERR_ABORTED', 'ERR_CONNECTION_RESET', 'ERR_CONNECTION_CLOSED', 'ERR_CONNECTION_TIMED_OUT',
@@ -44,9 +44,11 @@ const reasons = new Set(['HTTP_ERROR', 'EDGE_CHALLENGE', 'SDK_NOT_READY', 'NAVIG
   'EMAIL_VERIFY_FORBIDDEN', 'EMAIL_VERIFY_EDGE', 'EMAIL_VERIFY_SESSION', 'EMAIL_VERIFY_STAGE',
   'EMAIL_VERIFY_INVALID', 'EMAIL_VERIFY_EXPIRED', 'EMAIL_VERIFY_RATE_LIMITED', 'EMAIL_VERIFY_ACCOUNT',
   'MFA_VERIFY_SESSION', 'MFA_VERIFY_STAGE', 'MFA_VERIFY_INVALID', 'MFA_VERIFY_EXPIRED',
-  'MFA_VERIFY_RATE_LIMITED', 'MFA_VERIFY_NETWORK']);
+  'MFA_VERIFY_RATE_LIMITED', 'MFA_VERIFY_NETWORK', 'MFA_VERIFY_EDGE', 'MFA_VERIFY_FORBIDDEN', 'MFA_VERIFY_ACCOUNT']);
 
 const emailReasons = Object.freeze({
+  MFA_VERIFY_EDGE: '2FA 请求被上游访问防护拦截，不能据此判断密钥是否正确；已停止',
+  MFA_VERIFY_FORBIDDEN: '上游拒绝访问 2FA 接口，未说明验证码是否有效；已停止',
   MFA_VERIFY_SESSION: '上游要求重新开始认证或报告登录会话已失效；本次已停止，未重放密码和 2FA',
   MFA_VERIFY_STAGE: '当前 2FA 认证步骤或状态不一致；本次已停止',
   MFA_VERIFY_INVALID: '上游明确拒绝本次 2FA 验证码；本次已停止，请核对密钥和系统时间',

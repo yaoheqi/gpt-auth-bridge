@@ -420,7 +420,7 @@ export function createLoginChallengeMethods({
           if (error?.name === 'AbortError') throw error;
           throw validationError('MFA_VERIFICATION_FAILED', { reason: 'MFA_VERIFY_NETWORK' });
         }
-        if (!page.ok) throw await mfaVerificationError(page);
+        if (!page.ok) throw await mfaVerificationError(page, 'mfa_page');
         if (page.url && (new URL(page.url).origin !== AUTH_BASE_URL
           || ['/log-in', '/log-in/password'].includes(this.pathOf(page.url))
           || this.isEmailCodeChallenge({ continueUrl: page.url }))) {
@@ -451,7 +451,7 @@ export function createLoginChallengeMethods({
         return this.isEmailCodeChallenge(result) ? this.emailCodeVerify(result) : result;
       }
       if (!response.ok) {
-        throw await mfaVerificationError(response);
+        throw await mfaVerificationError(response, 'mfa_submit');
       }
       const payload = await response.json().catch(() => { throw validationError('AUTH_CONTINUATION_FAILED'); });
       const result = this.authResponseResult(payload);
