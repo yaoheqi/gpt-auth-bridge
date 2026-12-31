@@ -9,7 +9,7 @@ from urllib.request import urlopen
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKOUT_URL = 'https://checkout.stripe.com/c/pay/cs_test_fixture#details'
+CHECKOUT_URL = 'https://chatgpt.com/checkout/openai_ie/oaics_fixture123'
 
 
 def main():
@@ -63,7 +63,7 @@ def main():
                     requests.append(route.request.post_data_json)
                     route.fulfill(json={'ok': True, 'url': CHECKOUT_URL, 'workspaceName': 'Fixture Team',
                                         'seatQuantity': 3, 'priceInterval': 'year', 'country': 'EG',
-                                        'currency': 'EGP', 'checkoutSessionId': 'cs_test_fixture'})
+                                        'currency': 'EGP', 'checkoutSessionId': 'oaics_fixture123', 'checkoutUiMode': 'custom'})
 
                 page.route('**/api/v2/team/checkout', checkout)
                 page.locator('#team-auto-open').uncheck()

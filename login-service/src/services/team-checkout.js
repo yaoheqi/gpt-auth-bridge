@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { normalizeProxyUrl } from '../../lib/proxy-config.js';
 import { createCurlCffiFetch } from '../../lib/curl-cffi-fetch.js';
 import { checkoutResponseDiagnostics, checkoutNetworkDiagnostics } from './team-checkout-diagnostics.js';
@@ -93,6 +94,7 @@ export function normalizeTeamCheckout(body = {}, { env = process.env } = {}) {
     accessToken, proxyUrl,
     payload: {
       plan_name: 'chatgptteamplan',
+      entry_point: 'team_workspace_purchase_modal',
       team_plan_data: {
         workspace_name: workspaceName, price_interval: priceInterval, seat_quantity: seatQuantity,
         ...(existingWorkspaceId ? { existing_workspace_id: existingWorkspaceId } : {}),
@@ -100,22 +102,58 @@ export function normalizeTeamCheckout(body = {}, { env = process.env } = {}) {
       ...(automatic ? {} : { billing_details: { country, currency } }),
       cancel_url: cancelUrl.href,
       ...(freeCampaign ? {
-        entry_point: 'team_workspace_purchase_modal',
         promo_campaign: { promo_campaign_id: campaignId, is_coupon_from_query_param: true },
       } : {}),
       ...(coupon ? { promo_code: coupon } : {}),
-      checkout_ui_mode: 'hosted',
+      checkout_ui_mode: 'custom',
+      check_card_proxy: true,
     },
   };
 }
 
 export function validateTeamCheckoutUrl(value) {
   let url;
-  try { url = new URL(value); } catch { throw checkoutError('服务端未返回有效的支付长链接', 502, 'INVALID_CHECKOUT_URL'); }
+  try { url = new URL(value); } catch { throw checkoutError('服务端未返回有效的支付链接或结账会话', 502, 'INVALID_CHECKOUT_URL'); }
   if (url.protocol !== 'https:' || !CHECKOUT_HOSTS.has(url.hostname) || url.username || url.password || url.port) {
     throw checkoutError('服务端返回的支付链接地址无效', 502, 'INVALID_CHECKOUT_URL');
   }
   return url.href;
+}
+
+function resolveCheckout(data) {
+  const invalid = () => checkoutError('支付服务返回的结账会话或支付实体无效，请重新生成', 502, 'INVALID_CHECKOUT_URL');
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw invalid();
+  const sessionPattern = /^(?:oaics_|cs_(?:live|test)_)[A-Za-z0-9]{1,240}$/;
+  const processorPattern = /^[a-z][a-z0-9_]{0,63}$/;
+  let sessionId = data.checkout_session_id || '';
+  let processor = data.processor_entity || '';
+  if (sessionId && (typeof sessionId !== 'string' || !sessionPattern.test(sessionId))) throw invalid();
+  if (processor && (typeof processor !== 'string' || !processorPattern.test(processor))) throw invalid();
+  const urls = [data.url, data.checkout_url, data.stripe_hosted_url]
+    .filter(value => value != null && value !== '')
+    .map(validateTeamCheckoutUrl);
+  let nativeUrl;
+  for (const value of urls) {
+    const url = new URL(value);
+    if (url.hostname !== 'chatgpt.com') continue;
+    const match = url.pathname.match(/^\/checkout\/([a-z][a-z0-9_]{0,63})\/((?:oaics_|cs_(?:live|test)_)[A-Za-z0-9]{1,240})\/?$/);
+    if (!match) throw invalid();
+    if (processor && processor !== match[1] || sessionId && sessionId !== match[2]) throw invalid();
+    processor = match[1];
+    sessionId = match[2];
+    nativeUrl ??= value;
+  }
+  // PAY.153 uses openai_ie for OAICS responses that omit the processor entity.
+  // Stripe sessions require an explicit entity; never guess a merchant for them.
+  if (!processor && sessionId.startsWith('oaics_')) processor = 'openai_ie';
+  if (sessionId && processor) {
+    return {
+      url: nativeUrl || `https://chatgpt.com/checkout/${processor}/${sessionId}`,
+      checkoutSessionId: sessionId, processorEntity: processor, checkoutUiMode: 'custom',
+    };
+  }
+  const url = validateTeamCheckoutUrl(urls[0]);
+  return { url, ...(sessionId ? { checkoutSessionId: sessionId } : {}), checkoutUiMode: 'hosted' };
 }
 
 export async function generateTeamCheckout(input, { fetchImpl, createProxyFetch = createCurlCffiFetch, signal } = {}) {
@@ -144,7 +182,11 @@ export async function generateTeamCheckout(input, { fetchImpl, createProxyFetch 
     }
     response = await request(CHECKOUT_ENDPOINT, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json',
+        Accept: 'application/json', Origin: 'https://chatgpt.com', Referer: 'https://chatgpt.com/',
+        'OAI-Language': 'zh-CN', 'OAI-Device-Id': randomUUID(),
+      },
       body: JSON.stringify(payload), redirect: 'manual',
       signal: requestSignal,
     });
@@ -177,10 +219,8 @@ export async function generateTeamCheckout(input, { fetchImpl, createProxyFetch 
     else if (response.status === 403 && ['unsupported_country_region_territory', 'unsupported_country', 'unsupported_region'].includes(diagnostics.upstreamCode)) message = '支付接口返回地区不受支持的错误';
     throw checkoutError(`${message}（HTTP ${response.status}）`, [400, 401, 403, 429].includes(response.status) ? response.status : 502, 'CHECKOUT_REJECTED', diagnostics);
   }
-  const url = validateTeamCheckoutUrl(data?.url || data?.stripe_hosted_url || data?.checkout_url);
   return {
-    url,
-    ...(typeof data.checkout_session_id === 'string' ? { checkoutSessionId: data.checkout_session_id } : {}),
+    ...resolveCheckout(data),
     workspaceName: payload.team_plan_data.workspace_name, seatQuantity: payload.team_plan_data.seat_quantity,
     priceInterval: payload.team_plan_data.price_interval,
     country: payload.billing_details.country, currency: payload.billing_details.currency,

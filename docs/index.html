@@ -23,7 +23,7 @@
           <button class="top-nav-item" id="model-evaluation-tab" type="button" data-format="model-evaluation" aria-pressed="false" aria-controls="model-evaluation">模型测试</button>
           <button class="top-nav-item" type="button" data-format="sub2api-tools" aria-pressed="false">批处理工具</button>
           <button class="top-nav-item" type="button" data-format="protocol-login" aria-pressed="false">协议登录</button>
-          <button class="top-nav-item" type="button" data-format="team-checkout" aria-pressed="false" aria-controls="team-checkout-workbench">生成Team长链接</button>
+          <button class="top-nav-item" type="button" data-format="team-checkout" aria-pressed="false" aria-controls="team-checkout-workbench">Team 协议结账</button>
         </nav>
         <div class="meta-row" aria-label="处理方式">
           <button type="button" class="top-nav-item clear-all-data" id="clear-browser-data" title="删除所有账号和结果，包括自定义代理、Sub2API、CPA 配置">清空所有数据</button>
@@ -259,7 +259,7 @@
                 </div>
               </details>
               <label class="team-checkout-auto team-checkout-wide"><input id="team-auto-open" type="checkbox" checked />生成后自动打开支付页面</label>
-              <button class="button button-primary team-checkout-wide" id="generate-team-checkout" type="submit">生成长链接</button>
+              <button class="button button-primary team-checkout-wide" id="generate-team-checkout" type="submit">生成支付链接</button>
               <p class="team-submit-note team-checkout-wide">仅生成结账链接，套餐与金额以支付页面为准。</p>
             </fieldset>
           </form>
@@ -283,8 +283,8 @@
               <div class="team-region-table-wrap"><table><thead><tr><th scope="col">国家 / 地区</th><th scope="col">当地货币</th></tr></thead><tbody id="team-region-list"></tbody></table></div>
             </section>
             <section class="team-generated-result" aria-labelledby="team-result-title">
-              <h3 id="team-result-title">支付长链接</h3>
-              <p id="team-checkout-status" role="status" aria-live="polite">填写团队配置后，点击“生成长链接”。</p>
+              <h3 id="team-result-title">支付链接</h3>
+              <p id="team-checkout-status" role="status" aria-live="polite">填写团队配置后，点击“生成支付链接”。</p>
               <div id="team-checkout-output" hidden>
                 <p id="team-checkout-summary"></p>
                 <label for="team-checkout-url">生成结果<textarea id="team-checkout-url" readonly rows="4" spellcheck="false"></textarea></label>

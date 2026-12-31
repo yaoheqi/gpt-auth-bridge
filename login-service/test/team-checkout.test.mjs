@@ -48,7 +48,7 @@ test('pasted token validation rejects mixed content without echoing sensitive in
   }
 });
 
-test('checkout payload matches the supplied script and encodes the cancellation coupon', () => {
+test('checkout payload uses the custom Team protocol and encodes the cancellation coupon', () => {
   const { accessToken, payload } = normalizeTeamCheckout({ ...input, accessToken: 'Bearer fixture-token', coupon: 'PROMO & 特惠', existingWorkspaceId: 'workspace-fixture', seatQuantity: 3, priceInterval: 'year' });
   assert.equal(accessToken, input.accessToken);
   assert.deepEqual(payload, {
@@ -56,8 +56,62 @@ test('checkout payload matches the supplied script and encodes the cancellation 
     team_plan_data: { workspace_name: '测试团队', price_interval: 'year', seat_quantity: 3, existing_workspace_id: 'workspace-fixture' },
     billing_details: { country: 'EG', currency: 'EGP' },
     cancel_url: 'https://chatgpt.com/?promoCode=PROMO+%26+%E7%89%B9%E6%83%A0',
-    promo_code: 'PROMO & 特惠', checkout_ui_mode: 'hosted',
+    promo_code: 'PROMO & 特惠', checkout_ui_mode: 'custom',
+    entry_point: 'team_workspace_purchase_modal', check_card_proxy: true,
   });
+});
+
+test('custom checkout resolves native sessions without requiring a hosted URL', async () => {
+  for (const session of [
+    { checkout_session_id: 'oaics_fixture123', processor_entity: 'openai_ie' },
+    { checkout_session_id: 'oaics_fixture123', processor_entity: 'openai_llc' },
+    { checkout_session_id: 'oaics_fixture123' },
+    { checkout_session_id: 'cs_test_fixture123', processor_entity: 'openai_llc' },
+  ]) {
+    const result = await generateTeamCheckout(input, { fetchImpl: async (_url, options) => {
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.checkout_ui_mode, 'custom');
+      assert.equal(payload.entry_point, 'team_workspace_purchase_modal');
+      assert.equal(payload.check_card_proxy, true);
+      assert.equal(options.headers.Origin, 'https://chatgpt.com');
+      assert.equal(options.headers.Referer, 'https://chatgpt.com/');
+      assert.match(options.headers['OAI-Device-Id'], /^[a-f0-9-]{36}$/);
+      return Response.json({ ...session, client_secret: 'private-fixture' });
+    } });
+    assert.equal(result.url, `https://chatgpt.com/checkout/${session.processor_entity || 'openai_ie'}/${session.checkout_session_id}`);
+    assert.equal(result.checkoutSessionId, session.checkout_session_id);
+    assert.equal(result.checkoutUiMode, 'custom');
+    assert.doesNotMatch(JSON.stringify(result), /private-fixture/);
+  }
+});
+
+test('native checkout URL supplies session metadata and wins over obsolete hosted links', async () => {
+  const url = 'https://chatgpt.com/checkout/openai_ie/oaics_fixture123';
+  const variants = [
+    { url },
+    { checkout_url: url },
+    { url: hostedUrl, checkout_url: url },
+    { url: hostedUrl, checkout_session_id: 'oaics_fixture123', processor_entity: 'openai_ie' },
+  ];
+  for (const data of variants) {
+    const result = await generateTeamCheckout(input, { fetchImpl: async () => Response.json(data) });
+    assert.equal(result.url, url);
+    assert.equal(result.checkoutSessionId, 'oaics_fixture123');
+    assert.equal(result.processorEntity, 'openai_ie');
+  }
+});
+
+test('custom checkout rejects malformed sessions, processors and conflicting native URLs', async () => {
+  for (const data of [
+    { checkout_session_id: 'oaics_../private' },
+    { checkout_session_id: 'oaics_fixture123', processor_entity: '../evil' },
+    { checkout_session_id: 'cs_test_fixture123' },
+    { checkout_session_id: 'oaics_fixture123', url: 'https://evil.example/pay' },
+    { checkout_session_id: 'oaics_fixture123', url: 'https://chatgpt.com/checkout/openai_ie/oaics_other' },
+    { processor_entity: 'openai_llc', url: 'https://chatgpt.com/checkout/openai_ie/oaics_fixture123' },
+  ]) {
+    await assert.rejects(generateTeamCheckout(input, { fetchImpl: async () => Response.json(data) }), { code: 'INVALID_CHECKOUT_URL', status: 502 });
+  }
 });
 
 test('checkout omits empty optional fields and supports actual billing settings', () => {
@@ -217,7 +271,7 @@ test('checkout accepts custom proxy formats and keeps proxy credentials out of t
   ]) {
     const normalized = normalizeTeamCheckout({ ...input, proxyMode: 'custom', proxyUrl });
     assert.equal(normalized.proxyUrl, expected);
-    assert.doesNotMatch(JSON.stringify(normalized.payload), /proxy|password|p%40ss/);
+    assert.doesNotMatch(JSON.stringify(normalized.payload), /proxy.example|password|p%40ss/);
   }
   assert.equal(normalizeTeamCheckout({ ...input, proxyMode: 'direct', proxyUrl: 'invalid-unused-proxy' }).proxyUrl, '');
   for (const proxyUrl of ['', 'proxy.example', 'ftp://proxy.example:21', 'socks4://proxy.example:1080', 'http://proxy.example:8080/path', 'http://proxy.example:8080?secret=fixture', 'http://proxy.example:8080\nhttp://second.example:8080']) {

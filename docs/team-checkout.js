@@ -73,7 +73,7 @@ export function initializeTeamCheckout({ request = fetch, isWorkspaceCurrent = (
     fields.disabled = busy;
     for (const regionButton of regionButtons) regionButton.disabled = busy;
     result.setAttribute('aria-busy', String(busy));
-    button.textContent = busy ? '正在生成…' : '生成长链接';
+    button.textContent = busy ? '正在生成…' : '生成支付链接';
   }
 
   function showStatus(message, error = false) {
@@ -98,20 +98,20 @@ export function initializeTeamCheckout({ request = fetch, isWorkspaceCurrent = (
     clearResult();
     setBusy(false);
     refresh();
-    showStatus('填写团队配置后，点击“生成长链接”。');
+    showStatus('填写团队配置后，点击“生成支付链接”。');
   }
 
   form.addEventListener('input', () => {
     if (!controller) {
       clearResult();
-      showStatus('填写团队配置后，点击“生成长链接”。');
+      showStatus('填写团队配置后，点击“生成支付链接”。');
       refresh();
     }
   });
   form.addEventListener('change', event => {
     if (controller) return;
     clearResult();
-    showStatus('填写团队配置后，点击“生成长链接”。');
+    showStatus('填写团队配置后，点击“生成支付链接”。');
     refresh({ countryChanged: event.target === countryInput });
   });
 
@@ -145,7 +145,7 @@ export function initializeTeamCheckout({ request = fetch, isWorkspaceCurrent = (
       }
     }
     setBusy(true);
-    showStatus('正在请求支付长链接，请稍候…');
+    showStatus('正在请求支付链接，请稍候…');
     try {
       const response = await request('/api/v2/team/checkout', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -164,7 +164,7 @@ export function initializeTeamCheckout({ request = fetch, isWorkspaceCurrent = (
       document.querySelector('#team-checkout-session').textContent = data.checkoutSessionId ? 'Session ID：' + data.checkoutSessionId : '';
       output.hidden = false;
       token.value = '';
-      showStatus('Team 支付长链接已生成。');
+      showStatus('Team 支付链接已生成。');
       if (popup && !popup.closed) {
         popup.location.replace(checkoutUrl.href);
         popup = null;
@@ -191,7 +191,7 @@ export function initializeTeamCheckout({ request = fetch, isWorkspaceCurrent = (
     if (!urlField.value) return;
     try {
       await navigator.clipboard.writeText(urlField.value);
-      showStatus('支付长链接已复制。');
+      showStatus('支付链接已复制。');
     } catch {
       urlField.focus();
       urlField.select();

@@ -39,6 +39,24 @@ test('checkout route returns parameter failures and hides unexpected error detai
   assert.doesNotMatch(await broken.text(), /private-secret/);
 });
 
+test('checkout route returns an OAICS checkout from a session-only upstream response', async context => {
+  const post = await fixture(context, (body, options) => generateTeamCheckout(body, {
+    ...options,
+    fetchImpl: async () => Response.json({
+      checkout_session_id: 'oaics_fixture123', processor_entity: 'openai_llc',
+      client_secret: 'private-fixture',
+    }),
+  }));
+  const response = await post({ accessToken: 'fixture-token', workspaceName: 'Team' });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const result = await response.json();
+  assert.equal(result.url, 'https://chatgpt.com/checkout/openai_llc/oaics_fixture123');
+  assert.equal(result.checkoutUiMode, 'custom');
+  assert.equal(result.processorEntity, 'openai_llc');
+  assert.doesNotMatch(JSON.stringify(result), /private-fixture|fixture-token/);
+});
+
 test('checkout route normalizes a wrapped JWT before sending its Authorization header through a proxy', async context => {
   const token = Buffer.from(JSON.stringify({ alg: 'RS256' })).toString('base64url')
     + '.' + Buffer.from(JSON.stringify({ sub: 'fixture-user' })).toString('base64url') + '.fixture-signature';

@@ -31,7 +31,7 @@ import { createManualEmailInputs } from './manual-email-input.js';
     codexmanager: "Codex-Manager",
     "sub2api-tools": "sub2api 工具",
     "protocol-login": "协议登录 / RT",
-    "team-checkout": "生成Team长链接",
+    "team-checkout": "Team 协议结账",
     "model-evaluation": "模型测试",
   };
 

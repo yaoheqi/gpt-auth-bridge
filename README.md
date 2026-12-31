@@ -109,9 +109,13 @@ npm run account:change-email -- verify --input credentials.change-email.json --c
 
 脚本默认连接 `http://127.0.0.1:4173`，可用 `--base-url` 指定服务地址，`--email` 覆盖文件中的新邮箱。验证码也可放在输入文件的 `code` 字段中。两步应使用相同的凭据和代理出口。脚本不自动重试；超时或断连后应先检查实际结果。换绑成功后重新登录，并更新本地账号邮箱及凭据。
 
-## 生成 Team 长链接
+## Team 协议结账
 
-顶部“协议登录”右侧的“生成Team长链接”使用左侧团队配置、右侧当前配置与地区币种表的布局。支持粘贴完整 Session JSON 或 Access Token、填写工作区名称、至少 2 个席位、月付/年付，以及优惠码或带 promoCode 参数的完整优惠链接。已有工作区 ID（留空新建）与货币设置位于展开项中；账单默认 EG / EGP，切换地区自动同步币种，也可在展开项修改货币。生成后可复制链接、手动打开，或勾选自动打开支付页面；若弹窗被拦截，使用结果区的打开按钮。
+参考 PAY.153 的 `checkout_payload` / `create_checkout` 实现，Team 请求使用 `checkout_ui_mode: custom`、`entry_point: team_workspace_purchase_modal` 和 `check_card_proxy: true`。服务端支持 `oaics_…` 原生会话及带支付实体的 `cs_live_…` / `cs_test_…` 会话，返回 `https://chatgpt.com/checkout/{processor_entity}/{checkout_session_id}`，不再依赖 Stripe 支付长链接。OAICS 未返回支付实体时沿用参考项目的 `openai_ie` 默认值；Stripe 会话不猜测实体。仍兼容上游直接返回的可信支付 URL。接口额外返回 `checkoutUiMode`，有会话信息时返回 `checkoutSessionId` / `processorEntity`。
+
+本功能负责创建 Team 结账会话并打开支付页面，不执行支付确认或自动扣款，也不生成 Sentinel 验证令牌。若上游要求额外访问验证，会显示对应错误；测试使用模拟上游响应，真实账号、优惠资格及最终金额仍需在支付页面确认。
+
+顶部“协议登录”右侧的“Team 协议结账”使用左侧团队配置、右侧当前配置与地区币种表的布局。支持粘贴完整 Session JSON 或 Access Token、填写工作区名称、至少 2 个席位、月付/年付，以及优惠码或带 promoCode 参数的完整优惠链接。已有工作区 ID（留空新建）与货币设置位于展开项中；账单默认 EG / EGP，切换地区自动同步币种，也可在展开项修改货币。生成后可复制链接、手动打开，或勾选自动打开支付页面；若弹窗被拦截，使用结果区的打开按钮。
 
 Token 输入会处理 JWT 的粘贴换行、零宽字符、Bearer 前缀、JSON 字符串引号和 Markdown 代码块，保留实际 Token 内容；混入标签、多个 Token 或其他文本时给出具体格式提示。本地解析通过仅说明格式可接受，登录有效性仍由支付服务判断。
 
